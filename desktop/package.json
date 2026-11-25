@@ -1,0 +1,57 @@
+{
+  "name": "idurar-erp-windows",
+  "version": "1.0.0",
+  "private": true,
+  "description": "IDURAR ERP Windows desktop client",
+  "main": "main.js",
+  "author": "IDURAR ERP",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.idurar.erp.windows",
+    "productName": "IDURAR ERP",
+    "copyright": "Copyright © 2026 IDURAR ERP",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "offline.html",
+      "package.json"
+    ],
+    "artifactName": "IDURAR-ERP-Setup-${version}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "IDURAR ERP",
+      "uninstallDisplayName": "IDURAR ERP",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
+  }
+}

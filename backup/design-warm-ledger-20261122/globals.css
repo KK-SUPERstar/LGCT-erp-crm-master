@@ -1,0 +1,240 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ============================================================
+   UNSTOP DESIGN TOKENS · v2「账本式后台」
+   复刻原型设计规范（design.md）：暖纸底 #F6F5F2 / 松墨绿主色 #1C4638 /
+   铜色少量强调 #A8823C / 细线分区不堆阴影 / 状态一律「颜色 + 文字」双通道。
+   规则：全站只从这里取值。页面禁止写死颜色、圆角、字号、间距。
+   ============================================================ */
+@theme inline {
+  /* ---- 中性色：主内容（暖纸，低饱和） ---- */
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-raised);
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-ink-3: var(--c-ink-3);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-line-subtle: var(--c-line-subtle);
+
+  /* ---- 中性色：侧栏（深墨绿导航） ---- */
+  --color-rail: var(--c-rail);
+  --color-panel: var(--c-panel);
+  --color-rail-ink: var(--c-rail-ink);
+  --color-rail-ink-2: var(--c-rail-ink-2);
+  --color-rail-muted: var(--c-rail-muted);
+  --color-rail-line: var(--c-rail-line);
+
+  /* ---- 品牌：松墨绿；强调：铜 ---- */
+  --color-brand: var(--c-brand);
+  --color-brand-strong: var(--c-brand-strong);
+  --color-brand-on: var(--c-brand-on);
+  --color-brand-rail: var(--c-brand-rail);
+  --color-brand-bg: var(--c-brand-bg);
+  --color-brand-ring: var(--c-brand-ring);
+
+  /* ---- 图表色（账本式：主序列墨绿、次序列灰绿、强调铜） ---- */
+  --color-viz-line: var(--c-brand);
+  --color-viz-bar: var(--c-viz-bar);
+  --color-viz-bar-soft: var(--c-viz-bar-soft);
+  --color-viz-accent: var(--c-brand-rail);
+  --color-viz-grid: var(--c-line);
+
+  /* 阴影：卡片极轻，弹层/抽屉才抬升（原型 elevation-*） */
+  --shadow-card: 0 1px 2px 0 rgb(20 32 27 / 0.05);
+  --shadow-raised: 0 2px 8px -2px rgb(20 32 27 / 0.10);
+  --shadow-popover: 0 8px 24px -6px rgb(20 32 27 / 0.16);
+  --shadow-drawer: -12px 0 32px -12px rgb(20 32 27 / 0.20);
+
+  /* ---- 语义色（soft 底 + DEFAULT 字，对比度 ≥4.5:1） ---- */
+  --color-ok: var(--c-ok);
+  --color-ok-bg: var(--c-ok-bg);
+  --color-bad: var(--c-bad);
+  --color-bad-bg: var(--c-bad-bg);
+  --color-warn: var(--c-warn);
+  --color-warn-bg: var(--c-warn-bg);
+  --color-info: var(--c-info);
+  --color-info-bg: var(--c-info-bg);
+
+  /* ---- 字体 ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* ---- 中文排版字号：英文同级 × 0.72 ---- */
+  --text-cn-xs: 12px;
+  --text-cn-xs--line-height: 1.7;
+  --text-cn-sm: 13px;
+  --text-cn-sm--line-height: 1.7;
+  --text-cn-base: 14px;
+  --text-cn-base--line-height: 1.7;
+  --text-cn-lg: 16px;
+  --text-cn-lg--line-height: 1.5;
+  --text-cn-title: 20px;   /* 英文 28 × 0.72 */
+  --text-cn-title--line-height: 1.25;
+  --text-cn-section: 24px; /* 英文 32 × 0.72 */
+  --text-cn-section--line-height: 1.22;
+  --text-cn-metric: 28px;  /* 指标卡数值：原型 28px tabular */
+  --text-cn-metric--line-height: 1.15;
+  --text-cn-display: 28px; /* 英文 40 × 0.72 */
+  --text-cn-display--line-height: 1.2;
+  --text-cn-hero: 40px;    /* 英文 56 × 0.72 */
+  --text-cn-hero--line-height: 1.15;
+
+  /* ---- 圆角尺度（原型：标签 4 / 控件 6 / 卡面 8） ---- */
+  --radius-tag: 4px;
+  --radius-control: 6px;
+  --radius-input: 6px;
+  --radius-card: 8px;
+  --radius-panel: 10px;
+  --radius-sm: var(--radius-tag);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-panel);
+  --radius-3xl: var(--radius-panel);
+  --radius-4xl: var(--radius-panel);
+
+  /* shadcn 兼容映射：让 ui/ 组件随 token 走 */
+  --color-background: var(--c-page);
+  --color-foreground: var(--c-ink);
+  --color-card: var(--c-surface);
+  --color-card-foreground: var(--c-ink);
+  --color-popover: var(--c-surface);
+  --color-popover-foreground: var(--c-ink);
+  --color-primary: var(--c-brand);
+  --color-primary-foreground: var(--c-brand-on);
+  --color-secondary: var(--c-raised);
+  --color-secondary-foreground: var(--c-ink);
+  --color-muted: var(--c-raised);
+  --color-muted-foreground: var(--c-ink-3);
+  --color-accent: var(--c-raised);
+  --color-accent-foreground: var(--c-ink);
+  --color-destructive: var(--c-bad);
+  --color-border: var(--c-line);
+  --color-input: var(--c-line-strong);
+  --color-ring: var(--c-brand-ring);
+  --color-chart-1: var(--c-brand);
+  --color-chart-2: var(--c-viz-bar);
+  --color-chart-3: var(--c-viz-bar-soft);
+  --color-chart-4: var(--c-brand-rail);
+  --color-chart-5: var(--c-ink-2);
+  --color-sidebar: var(--c-rail);
+  --color-sidebar-foreground: var(--c-rail-ink-2);
+  --color-sidebar-primary: var(--c-brand);
+  --color-sidebar-primary-foreground: var(--c-brand-on);
+  --color-sidebar-accent: var(--c-panel);
+  --color-sidebar-accent-foreground: var(--c-rail-ink);
+  --color-sidebar-border: var(--c-rail-line);
+  --color-sidebar-ring: var(--c-brand-ring);
+}
+
+:root {
+  /* 主内容：暖纸面 */
+  --c-page: #f6f5f2;
+  --c-surface: #ffffff;
+  --c-raised: #f1efea;
+  --c-ink: #1b211d;
+  --c-ink-2: #59635d;
+  --c-ink-3: #8b948e;
+  --c-line: #e4e1da;
+  --c-line-strong: #d2cdc3;
+  --c-line-subtle: #efede7;
+
+  /* 侧栏：墨绿导航 */
+  --c-rail: #16211c;
+  --c-panel: #1f3129;
+  --c-rail-ink: #f4f6f3;
+  --c-rail-ink-2: #b9c4bd;
+  --c-rail-muted: #8b9a92;
+  --c-rail-line: rgba(255, 255, 255, 0.10);
+
+  /* 品牌：松墨绿；强调铜只用于关键指标与图表折线 */
+  --c-brand: #1c4638;
+  --c-brand-strong: #163a2e;
+  --c-brand-on: #ffffff;
+  --c-brand-rail: #a8823c;
+  --c-brand-bg: #e7efea;
+  --c-brand-ring: #2e6b55;
+
+  /* 图表次序列 */
+  --c-viz-bar: #7c9a8b;
+  --c-viz-bar-soft: #c8d6ce;
+
+  /* 语义 */
+  --c-ok: #2f7d4f;
+  --c-ok-bg: #e9f4ec;
+  --c-bad: #b42318;
+  --c-bad-bg: #fcecea;
+  --c-warn: #9a5b00;
+  --c-warn-bg: #fbf1df;
+  --c-info: #4a5761;
+  --c-info-bg: #eef1f3;
+
+  --radius: 8px;
+}
+
+@layer base {
+  * { @apply border-line; }
+  body {
+    @apply bg-page text-ink antialiased;
+    font-feature-settings: "tnum" 0;
+  }
+  html { @apply font-sans; }
+
+  ::selection { background: #e7efea; color: #163a2e; }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #2e6b55;
+    outline-offset: 2px;
+  }
+
+  * { -webkit-tap-highlight-color: transparent; }
+
+  /* 中文排版硬性规则 */
+  :lang(zh-CN) {
+    letter-spacing: 0;
+  }
+  /* 金额/编号/日期/数量：等宽 + tabular-nums */
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+}
+
+/* 数字与汉字之间 1/4 空格：用 span.num 单独包裹，前后留 0.25em */
+.num-gap { margin-left: 0.25em; margin-right: 0.25em; }
+
+/* 细滚动条（原型 scroll-thin） */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: #d2cdc3 transparent;
+}
+.scroll-thin::-webkit-scrollbar { height: 8px; width: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #d2cdc3; border-radius: 999px; }
+.scroll-thin::-webkit-scrollbar-track { background: transparent; }
+
+/* 登录页品牌区细线网格纹理（原型 grid-paper） */
+.grid-paper {
+  background-image: linear-gradient(to right, rgba(244, 246, 243, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 246, 243, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* 克制即时：动效只做状态确认（原型 prefers-reduced-motion 规约） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

@@ -1,0 +1,148 @@
+/**
+ * 财务统计（原生 pg）。
+ * 修复旧版口径：销售退货纳入应收冲减（关联销售单的 returnDeducted 已实时维护，
+ * 这里应收 = 销售未收（含退货冲减）+ 发票未收）。
+ */
+import { NextResponse } from 'next/server';
+import { query } from '@/lib/db/pool';
+import { ok } from '@/lib/http/response';
+import { round2 } from '@/lib/db/num';
+import type { Ctx } from '@/lib/http/crudHandler';
+
+export async function analytics(ctx: Ctx): Promise<NextResponse> {
+  const from = ctx.req.nextUrl.searchParams.get('from');
+  const dateWhere = from ? `AND "date" >= $1` : '';
+  const dateVal = from ? [new Date(from)] : [];
+
+  const [sales, invoices, payments, paymentouts, expenses, otherincomes, purchases, purchaseReturns, products, clients, suppliers] =
+    await Promise.all([
+      query(`SELECT s.*, c."name" AS "clientName" FROM "sales" s
+             LEFT JOIN "clients" c ON c."_id" = s."client"
+             WHERE s."removed" = false AND s."status" <> 'cancelled'`),
+      query(`SELECT i.*, c."name" AS "clientName" FROM "invoices" i
+             LEFT JOIN "clients" c ON c."_id" = i."client"
+             WHERE i."removed" = false AND i."status" NOT IN ('cancelled','refunded')`),
+      query(`SELECT * FROM "payments" WHERE "removed" = false ${dateWhere}`, dateVal),
+      query(`SELECT po.*, s."name" AS "supplierName" FROM "paymentouts" po
+             LEFT JOIN "suppliers" s ON s."_id" = po."supplier"
+             WHERE po."removed" = false ${dateWhere}`, dateVal),
+      query(`SELECT * FROM "expenses" WHERE "removed" = false ${dateWhere}`, dateVal),
+      query(`SELECT * FROM "otherincomes" WHERE "removed" = false ${dateWhere}`, dateVal),
+      query(`SELECT p.*, s."name" AS "supplierName" FROM "purchases" p
+             LEFT JOIN "suppliers" s ON s."_id" = p."supplier"
+             WHERE p."removed" = false AND p."status" = 'received'`),
+      query(`SELECT r.*, s."name" AS "supplierName" FROM "purchasereturns" r
+             LEFT JOIN "suppliers" s ON s."_id" = r."supplier"
+             WHERE r."removed" = false`),
+      query(`SELECT * FROM "products" WHERE "removed" = false`),
+      query(`SELECT * FROM "clients" WHERE "removed" = false`),
+      query(`SELECT * FROM "suppliers" WHERE "removed" = false`),
+    ]);
+
+  // 往来单位应收应付
+  const partyMap = new Map<string, any>();
+  const ensureParty = (id: any, name: any, type: string) => {
+    const key = `${type}:${id ? String(id) : 'unknown:' + (name || '未指定')}`;
+    if (!partyMap.has(key)) {
+      partyMap.set(key, { partyId: id || null, partyType: type, partyName: name || (type === 'supplier' ? '未指定供应商' : '未指定客户'), receivable: 0, payable: 0 });
+    }
+    return partyMap.get(key);
+  };
+
+  sales.forEach((s: any) => {
+    const outstanding = Number(s.totalAmount) - Number(s.paidAmount) - Number(s.returnDeducted || 0);
+    if (Math.abs(outstanding) < 0.005) return;
+    ensureParty(s.client, s.clientName, 'customer').receivable += outstanding;
+  });
+  invoices.forEach((inv: any) => {
+    const outstanding = Number(inv.total) - Number(inv.discount) - Number(inv.credit);
+    if (Math.abs(outstanding) < 0.005) return;
+    ensureParty(inv.client, inv.clientName, 'customer').receivable += outstanding;
+  });
+  purchases.forEach((p: any) => {
+    ensureParty(p.supplier, p.supplierName, 'supplier').payable += Number(p.totalAmount);
+  });
+  purchaseReturns.forEach((r: any) => {
+    ensureParty(r.supplier, r.supplierName, 'supplier').payable -= Number(r.totalAmount);
+  });
+  paymentouts.forEach((p: any) => {
+    ensureParty(p.supplier, p.supplierName || p.payToName, 'supplier').payable -= Number(p.amount);
+  });
+
+  const receivablePayable = Array.from(partyMap.values())
+    .map((c) => ({ ...c, receivable: round2(c.receivable), payable: round2(c.payable), balance: round2(c.receivable - c.payable), clientName: c.partyName }))
+    .filter((c) => Math.abs(c.receivable) > 0.005 || Math.abs(c.payable) > 0.005)
+    .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
+
+  // 现金流按日
+  const dayMap = new Map<string, any>();
+  const addFlow = (date: any, inflow: number, outflow: number) => {
+    if (!date) return;
+    const d = new Date(date);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (!dayMap.has(key)) dayMap.set(key, { date: key, inflow: 0, outflow: 0 });
+    const row = dayMap.get(key);
+    row.inflow += inflow || 0;
+    row.outflow += outflow || 0;
+  };
+  payments.forEach((p: any) => addFlow(p.date, p.amount, 0));
+  otherincomes.forEach((o: any) => addFlow(o.date, o.amount, 0));
+  paymentouts.forEach((p: any) => addFlow(p.date, 0, p.amount));
+  expenses.forEach((e: any) => addFlow(e.date, 0, e.amount));
+
+  const cashFlow = Array.from(dayMap.values())
+    .map((r) => ({ ...r, inflow: round2(r.inflow), outflow: round2(r.outflow), net: round2(r.inflow - r.outflow) }))
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .slice(-90);
+
+  // 费用/收入
+  const groupByCategory = (list: any[]) => {
+    const m = new Map<string, number>();
+    list.forEach((x) => m.set(x.category || '未分类', (m.get(x.category || '未分类') || 0) + Number(x.amount)));
+    return Array.from(m.entries()).map(([category, amount]) => ({ category, amount: round2(amount) })).sort((a, b) => b.amount - a.amount);
+  };
+  const totalExpense = round2(expenses.reduce((s, x) => s + Number(x.amount), 0));
+  const totalIncome = round2(otherincomes.reduce((s, x) => s + Number(x.amount), 0));
+
+  // 利润
+  const productCostMap = new Map(products.map((p: any) => [String(p._id), Number(p.costPrice) || 0]));
+  const costOfSale = (sale: any) => {
+    const snapshot = Number(sale.totalCost) || 0;
+    if (snapshot > 0) return snapshot;
+    return (sale.items || []).reduce((acc: number, it: any) => {
+      const pid = it.product ? it.product._id || it.product : null;
+      return acc + (pid ? productCostMap.get(String(pid)) || 0 : 0) * (Number(it.quantity) || 0);
+    }, 0);
+  };
+  const salesRevenue = round2(sales.reduce((s, x) => s + Number(x.totalAmount), 0));
+  const salesCost = round2(sales.reduce((s, x) => s + costOfSale(x), 0));
+  const grossProfit = round2(salesRevenue - salesCost);
+
+  // 资产
+  const totalIn = round2(payments.reduce((s, x) => s + Number(x.amount), 0) + totalIncome);
+  const totalOut = round2(paymentouts.reduce((s, x) => s + Number(x.amount), 0) + totalExpense);
+  const cash = round2(totalIn - totalOut);
+  const inventoryValue = round2(products.reduce((s, p: any) => s + (Number(p.stock) || 0) * (Number(p.costPrice) || 0), 0));
+  const receivableTotal = round2(receivablePayable.reduce((s, p) => s + Math.max(0, p.receivable), 0));
+  const payableTotal = round2(receivablePayable.reduce((s, p) => s + Math.max(0, p.payable), 0));
+  const assetsTotal = round2(cash + inventoryValue + receivableTotal);
+
+  return ok({
+    receivablePayable,
+    cashFlow,
+    expenseIncome: { totalExpense, totalIncome, expenses: groupByCategory(expenses), incomes: groupByCategory(otherincomes) },
+    profit: {
+      salesRevenue, salesCost, grossProfit,
+      otherIncome: totalIncome, expenses: totalExpense,
+      netProfit: round2(grossProfit + totalIncome - totalExpense),
+      invoiceRevenue: round2(invoices.reduce((s, x) => s + Number(x.total), 0)),
+      estimatedCostCount: sales.filter((s: any) => !(Number(s.totalCost) > 0)).length,
+    },
+    balance: {
+      assets: { cash, inventory: inventoryValue, receivable: receivableTotal, total: assetsTotal },
+      liabilities: { payable: payableTotal, total: payableTotal },
+      equity: round2(assetsTotal - payableTotal),
+      total: round2(assetsTotal - payableTotal),
+    },
+  });
+}

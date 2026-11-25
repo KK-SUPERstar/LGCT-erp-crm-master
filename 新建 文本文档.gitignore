@@ -1,0 +1,50 @@
+# 系统缓存
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# 日志
+*.log
+logs/
+
+# Node.js
+node_modules/
+.next/
+.nuxt/
+dist/
+coverage/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+
+# 编译产物
+bin/
+obj/
+publish/
+artifacts/
+
+# 敏感配置
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.pfx
+
+# 本地数据库
+*.sqlite
+*.sqlite3
+*.db
+
+# IDE
+.vs/
+.idea/
+*.user
+
+# 临时文件
+*.tmp
+*.bak

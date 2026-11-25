@@ -1,0 +1,265 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ============================================================
+   IDURAR DESIGN TOKENS · v3「Blueprint 冷控台」
+   冷雾灰画布 #F1F4F8 / 深海军蓝侧栏 #0B1424 / 钴蓝主色 #1E4FD8 /
+   电光蓝刻度 #5B8CFF。细线分区、零卡片阴影、2–6px 锐角、
+   Inter + Noto Sans SC 技术感字体；全站只从这里取值。
+   ============================================================ */
+@theme inline {
+  /* ---- 中性色：主内容（暖纸，低饱和） ---- */
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-raised);
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-ink-3: var(--c-ink-3);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-line-subtle: var(--c-line-subtle);
+
+  /* ---- 中性色：侧栏（深墨绿导航） ---- */
+  --color-rail: var(--c-rail);
+  --color-panel: var(--c-panel);
+  --color-rail-ink: var(--c-rail-ink);
+  --color-rail-ink-2: var(--c-rail-ink-2);
+  --color-rail-muted: var(--c-rail-muted);
+  --color-rail-line: var(--c-rail-line);
+
+  /* ---- 品牌：松墨绿；强调：铜 ---- */
+  --color-brand: var(--c-brand);
+  --color-brand-strong: var(--c-brand-strong);
+  --color-brand-on: var(--c-brand-on);
+  --color-brand-rail: var(--c-brand-rail);
+  --color-brand-bg: var(--c-brand-bg);
+  --color-brand-ring: var(--c-brand-ring);
+
+  /* ---- 图表色（账本式：主序列墨绿、次序列灰绿、强调铜） ---- */
+  --color-viz-line: var(--c-brand);
+  --color-viz-bar: var(--c-viz-bar);
+  --color-viz-bar-soft: var(--c-viz-bar-soft);
+  --color-viz-accent: var(--c-brand-rail);
+  --color-viz-grid: var(--c-line);
+
+  /* 阴影：Blueprint 风格卡片零阴影，只有弹层/抽屉抬升 */
+  --shadow-card: 0 0 0 0 transparent;
+  --shadow-raised: 0 1px 0 0 rgb(11 20 36 / 0.04);
+  --shadow-popover: 0 16px 32px -12px rgb(11 20 36 / 0.24);
+  --shadow-drawer: -16px 0 40px -16px rgb(11 20 36 / 0.28);
+
+  /* ---- 语义色（soft 底 + DEFAULT 字，对比度 ≥4.5:1） ---- */
+  --color-ok: var(--c-ok);
+  --color-ok-bg: var(--c-ok-bg);
+  --color-bad: var(--c-bad);
+  --color-bad-bg: var(--c-bad-bg);
+  --color-warn: var(--c-warn);
+  --color-warn-bg: var(--c-warn-bg);
+  --color-info: var(--c-info);
+  --color-info-bg: var(--c-info-bg);
+
+  /* ---- 字体：Inter（拉丁）+ Noto Sans SC（中文） ---- */
+  --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+  /* ---- 中文排版字号：英文同级 × 0.72 ---- */
+  --text-cn-xs: 12px;
+  --text-cn-xs--line-height: 1.7;
+  --text-cn-sm: 13px;
+  --text-cn-sm--line-height: 1.7;
+  --text-cn-base: 14px;
+  --text-cn-base--line-height: 1.7;
+  --text-cn-lg: 16px;
+  --text-cn-lg--line-height: 1.5;
+  --text-cn-title: 22px;
+  --text-cn-title--line-height: 1.2;
+  --text-cn-section: 26px; /* 页面主标题：Blueprint 收紧字距 */
+  --text-cn-section--line-height: 1.18;
+  --text-cn-metric: 30px;  /* 指标卡数值 */
+  --text-cn-metric--line-height: 1.1;
+  --text-cn-display: 28px; /* 英文 40 × 0.72 */
+  --text-cn-display--line-height: 1.2;
+  --text-cn-hero: 40px;    /* 英文 56 × 0.72 */
+  --text-cn-hero--line-height: 1.15;
+
+  /* ---- 圆角尺度（Blueprint：标签 2 / 控件 4 / 卡面 6） ---- */
+  --radius-tag: 2px;
+  --radius-control: 4px;
+  --radius-input: 4px;
+  --radius-card: 6px;
+  --radius-panel: 8px;
+  --radius-sm: var(--radius-tag);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-panel);
+  --radius-3xl: var(--radius-panel);
+  --radius-4xl: var(--radius-panel);
+
+  /* shadcn 兼容映射：让 ui/ 组件随 token 走 */
+  --color-background: var(--c-page);
+  --color-foreground: var(--c-ink);
+  --color-card: var(--c-surface);
+  --color-card-foreground: var(--c-ink);
+  --color-popover: var(--c-surface);
+  --color-popover-foreground: var(--c-ink);
+  --color-primary: var(--c-brand);
+  --color-primary-foreground: var(--c-brand-on);
+  --color-secondary: var(--c-raised);
+  --color-secondary-foreground: var(--c-ink);
+  --color-muted: var(--c-raised);
+  --color-muted-foreground: var(--c-ink-3);
+  --color-accent: var(--c-raised);
+  --color-accent-foreground: var(--c-ink);
+  --color-destructive: var(--c-bad);
+  --color-border: var(--c-line);
+  --color-input: var(--c-line-strong);
+  --color-ring: var(--c-brand-ring);
+  --color-chart-1: var(--c-brand);
+  --color-chart-2: var(--c-viz-bar);
+  --color-chart-3: var(--c-viz-bar-soft);
+  --color-chart-4: var(--c-brand-rail);
+  --color-chart-5: var(--c-ink-2);
+  --color-sidebar: var(--c-rail);
+  --color-sidebar-foreground: var(--c-rail-ink-2);
+  --color-sidebar-primary: var(--c-brand);
+  --color-sidebar-primary-foreground: var(--c-brand-on);
+  --color-sidebar-accent: var(--c-panel);
+  --color-sidebar-accent-foreground: var(--c-rail-ink);
+  --color-sidebar-border: var(--c-rail-line);
+  --color-sidebar-ring: var(--c-brand-ring);
+}
+
+:root {
+  /* 主内容：冷雾蓝灰 */
+  --c-page: #f1f4f8;
+  --c-surface: #ffffff;
+  --c-raised: #e9eff6;
+  --c-ink: #0a1220;
+  --c-ink-2: #46536a;
+  --c-ink-3: #7b879c;
+  --c-line: #d7e0eb;
+  --c-line-strong: #b9c6d8;
+  --c-line-subtle: #e8edf4;
+
+  /* 侧栏：深海军蓝 */
+  --c-rail: #0b1424;
+  --c-panel: #13213a;
+  --c-rail-ink: #f2f6fc;
+  --c-rail-ink-2: #b9c7da;
+  --c-rail-muted: #8494ac;
+  --c-rail-line: rgba(255, 255, 255, 0.08);
+
+  /* 品牌：钴蓝；强调：电光蓝 */
+  --c-brand: #1e4fd8;
+  --c-brand-strong: #173fb0;
+  --c-brand-on: #ffffff;
+  --c-brand-rail: #5b8cff;
+  --c-brand-bg: #e8eeff;
+  --c-brand-ring: #3b6af0;
+
+  /* 图表次序列 */
+  --c-viz-bar: #7b9ae8;
+  --c-viz-bar-soft: #c7d5f4;
+
+  /* 语义 */
+  --c-ok: #137a4b;
+  --c-ok-bg: #e5f5ed;
+  --c-bad: #b42318;
+  --c-bad-bg: #fdecea;
+  --c-warn: #945700;
+  --c-warn-bg: #fdf2df;
+  --c-info: #375a84;
+  --c-info-bg: #edf3fa;
+
+  --radius: 6px;
+}
+
+@layer base {
+  * { @apply border-line; }
+  body {
+    @apply bg-page text-ink antialiased;
+    background-image: linear-gradient(180deg, #f5f8fc 0%, #eef2f8 100%);
+    background-attachment: fixed;
+    font-feature-settings: "tnum" 0;
+  }
+  html { @apply font-sans; }
+
+  ::selection { background: #dbe6ff; color: #173fb0; }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #3b6af0;
+    outline-offset: 2px;
+  }
+
+  * { -webkit-tap-highlight-color: transparent; }
+
+  /* 中文排版硬性规则 */
+  :lang(zh-CN) {
+    letter-spacing: 0;
+  }
+  /* 金额/编号/日期/数量：等宽 + tabular-nums */
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* 数字与汉字之间 1/4 空格：用 span.num 单独包裹，前后留 0.25em */
+.num-gap { margin-left: 0.25em; margin-right: 0.25em; }
+
+/* 细滚动条（Blueprint：冷灰轨道） */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: #b9c6d8 transparent;
+}
+.scroll-thin::-webkit-scrollbar { height: 8px; width: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #b9c6d8; border-radius: 999px; }
+.scroll-thin::-webkit-scrollbar-track { background: transparent; }
+
+/* 侧栏工程网格：24px 深蓝网格 + 顶部微光 */
+.rail-grid {
+  background-image:
+    linear-gradient(to right, rgba(91, 140, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(91, 140, 255, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* 登录页品牌区细线网格纹理 */
+.grid-paper {
+  background-image: linear-gradient(to right, rgba(91, 140, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(91, 140, 255, 0.12) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* 区块标题前的工程刻度点 */
+.section-mark {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 10px;
+  background: #5b8cff;
+  vertical-align: 2px;
+}
+
+/* 焦点/悬停过渡统一 160ms */
+.hover-lift {
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
+}
+
+/* 克制即时：动效只做状态确认（原型 prefers-reduced-motion 规约） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
