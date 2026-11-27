@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api_client.dart';
 import 'app_controller.dart';
 import 'format.dart';
+import 'image_cache_service.dart';
 import 'models.dart';
 import 'session_store.dart';
 import 'settings_store.dart';
@@ -48,6 +49,9 @@ class _SystemSettingsViewState extends State<SystemSettingsView> {
   final TextEditingController _minuteCtrl = TextEditingController(text: '30');
 
   int _tab = 0;
+  ImageCacheStats? _cacheStats;
+  bool _cacheLoading = false;
+  String _cacheError = '';
   IntegrationLocalConfig _integration = const IntegrationLocalConfig();
   bool _integrationLoading = true;
   bool _integrationSaving = false;
@@ -497,7 +501,10 @@ class _SystemSettingsViewState extends State<SystemSettingsView> {
       children: [
         _SettingsTabs(
           index: _tab,
-          onChanged: (index) => setState(() => _tab = index),
+          onChanged: (index) {
+            setState(() => _tab = index);
+            if (index == 2) _loadCacheStats();
+          },
         ),
         const SizedBox(height: 16),
         Expanded(
@@ -507,8 +514,173 @@ class _SystemSettingsViewState extends State<SystemSettingsView> {
             child: SingleChildScrollView(
               controller: _scroll,
               padding: const EdgeInsets.only(right: 10, bottom: 6),
-              child: _tab == 0 ? _buildIntegrations() : _buildAccount(),
+              child: switch (_tab) {
+                0 => _buildIntegrations(),
+                1 => _buildAccount(),
+                _ => _buildImageCache(),
+              },
             ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String get _cacheTenantId =>
+      '${widget.controller.api.baseUrl}|'
+      '${widget.controller.user?.id ?? 'anonymous'}';
+
+  Future<void> _loadCacheStats() async {
+    if (_cacheLoading) return;
+    setState(() {
+      _cacheLoading = true;
+      _cacheError = '';
+    });
+    try {
+      final stats = await ImageCacheService.instance.statsForTenant(
+        _cacheTenantId,
+      );
+      if (!mounted || _tab != 2) return;
+      setState(() => _cacheStats = stats);
+    } catch (error) {
+      if (!mounted || _tab != 2) return;
+      setState(() => _cacheError = '读取缓存信息失败：$error');
+    } finally {
+      if (mounted && _tab == 2) setState(() => _cacheLoading = false);
+    }
+  }
+
+  Future<void> _clearImageCache() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清理图片缓存'),
+        content: const Text('只会删除当前账号在本机保存的商品缩略图，云端原图不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('清理'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _cacheLoading = true);
+    try {
+      await ImageCacheService.instance.clearTenant(_cacheTenantId);
+      if (!mounted) return;
+      setState(() => _cacheStats = null);
+      await _loadCacheStats();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _cacheError = '清理缓存失败：$error');
+    } finally {
+      if (mounted) setState(() => _cacheLoading = false);
+    }
+  }
+
+  String _formatCacheBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+  }
+
+  Widget _buildImageCache() {
+    final stats = _cacheStats;
+    final used = stats == null ? 0 : stats.bytes;
+    final maxBytes = stats?.maxBytes ?? kDefaultImageCacheBytes;
+    final ratio = maxBytes <= 0 ? 0.0 : (used / maxBytes).clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Panel(
+          title: '商品图片缓存',
+          subtitle: '内存缓存 + 本机磁盘缓存，命中后不再请求云端',
+          icon: Icons.photo_library_outlined,
+          trailing: _StatusPill(
+            label: '磁盘上限 ${_formatCacheBytes(maxBytes)}',
+            tone: _PillTone.neutral,
+            icon: Icons.storage_outlined,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_cacheError.isNotEmpty) ...[
+                Text(
+                  _cacheError,
+                  style: const TextStyle(color: AppColors.danger, fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+              ],
+              _CacheRow(
+                label: '缓存目录',
+                value: stats?.directory ?? '正在读取…',
+              ),
+              const SizedBox(height: 10),
+              _CacheRow(
+                label: '缩略图文件',
+                value: stats == null ? '—' : '${stats.fileCount} 个',
+              ),
+              const SizedBox(height: 10),
+              _CacheRow(
+                label: '当前占用',
+                value:
+                    '${_formatCacheBytes(used)} / ${_formatCacheBytes(maxBytes)}',
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 6,
+                  backgroundColor: AppColors.brandSoft,
+                  color: ratio > 0.9 ? AppColors.danger : AppColors.brand,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '缩略图固定为 256×256 WebP，按最近访问时间淘汰；'
+                '缓存按账号与服务器隔离，不会读取其他账号的图片。'
+                '查看商品大图时才会单独下载原图。',
+                style: TextStyle(
+                  color: AppColors.muted,
+                  fontSize: 12.5,
+                  height: 1.55,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _cacheLoading ? null : _loadCacheStats,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('刷新'),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: _cacheLoading || stats == null || stats.fileCount == 0
+                        ? null
+                        : _clearImageCache,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                    label: const Text('清理当前账号缓存'),
+                  ),
+                  const Spacer(),
+                  if (_cacheLoading)
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       ],
@@ -1345,6 +1517,43 @@ class _SystemSettingsViewState extends State<SystemSettingsView> {
   }
 }
 
+class _CacheRow extends StatelessWidget {
+  const _CacheRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 92,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.muted,
+              fontSize: 12.5,
+              height: 1.5,
+            ),
+          ),
+        ),
+        Expanded(
+          child: SelectableText(
+            value,
+            style: const TextStyle(
+              color: AppColors.ink,
+              fontSize: 12.5,
+              height: 1.5,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SettingsTabs extends StatelessWidget {
   const _SettingsTabs({required this.index, required this.onChanged});
 
@@ -1377,6 +1586,13 @@ class _SettingsTabs extends StatelessWidget {
               label: '账号与连接',
               selected: index == 1,
               onTap: () => onChanged(1),
+            ),
+            const SizedBox(width: 4),
+            _TabItem(
+              icon: Icons.photo_library_outlined,
+              label: '图片缓存',
+              selected: index == 2,
+              onTap: () => onChanged(2),
             ),
           ],
         ),

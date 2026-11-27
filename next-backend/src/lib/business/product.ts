@@ -9,7 +9,7 @@ import { json } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /** 商品基础字段（不含价格，价格走审核） */
-const BASE_FIELDS = ['name', 'barcode', 'category', 'unit', 'supplier', 'minStock', 'description'] as const;
+const BASE_FIELDS = ['name', 'barcode', 'category', 'unit', 'supplier', 'minStock', 'description', 'image'] as const;
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
@@ -22,11 +22,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   }
 
   const id = genId();
+  const image = String(body.image || '').trim() || null;
   await execute(
     `INSERT INTO "products"
-       ("_id","removed","name","barcode","category","unit","supplier","minStock","description",
+       ("_id","removed","name","barcode","category","unit","supplier","minStock","description","image",
         "costPrice","retailPrice","stock","createdBy","updated","created")
-     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,now(),now())`,
+     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12,now(),now())`,
     [
       id,
       name,
@@ -36,6 +37,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       body.supplier || null,
       round2(body.minStock) || 0,
       body.description || null,
+      image,
       round2(body.costPrice) || 0,
       round2(body.retailPrice) || 0,
       ctx.admin._id,
@@ -69,7 +71,15 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
   const values: any[] = [];
   for (const f of BASE_FIELDS) {
     if (body[f] === undefined) continue;
-    values.push(f === 'minStock' ? round2(body[f]) : body[f] === '' ? null : body[f]);
+    const value =
+      f === 'minStock'
+        ? round2(body[f])
+        : f === 'image'
+          ? String(body[f] || '').trim() || null
+          : body[f] === ''
+            ? null
+            : body[f];
+    values.push(value);
     sets.push(`"${f}" = $${values.length + 1}`);
   }
   values.unshift(id);

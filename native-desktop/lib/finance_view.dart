@@ -9,6 +9,7 @@ import 'finance_payment_dialog.dart';
 import 'finance_pricing_views.dart';
 import 'finance_reports_views.dart';
 import 'format.dart';
+import 'invoice_create_view.dart';
 import 'models.dart';
 import 'theme.dart';
 
@@ -16,6 +17,7 @@ enum _FinanceTab { receivable, payable, cash }
 
 enum _FinanceSection {
   ledger,
+  invoiceCreate,
   saleAudit,
   purchaseAudit,
   quoteAudit,
@@ -144,7 +146,7 @@ class _FinanceViewState extends State<FinanceView> {
               const Padding(
                 padding: EdgeInsets.fromLTRB(7, 2, 7, 9),
                 child: Text(
-                  '台账 · 审核 · 定价 · 报表',
+                  '台账 · 开票 · 审核 · 报表',
                   style: TextStyle(fontSize: 9.5, color: AppColors.faint),
                 ),
               ),
@@ -153,6 +155,12 @@ class _FinanceViewState extends State<FinanceView> {
                 _FinanceSection.ledger,
                 Icons.receipt_long_outlined,
                 '应收 / 应付 / 现金',
+              ),
+              _navGroup('开票管理'),
+              _navItem(
+                _FinanceSection.invoiceCreate,
+                Icons.post_add_rounded,
+                '新建发票',
               ),
               _navGroup('审核队列'),
               _navItem(
@@ -181,11 +189,7 @@ class _FinanceViewState extends State<FinanceView> {
                 '商品改价',
               ),
               _navGroup('价格与报表'),
-              _navItem(
-                _FinanceSection.pricing,
-                Icons.sell_outlined,
-                '定价 / 调价',
-              ),
+              _navItem(_FinanceSection.pricing, Icons.sell_outlined, '定价 / 调价'),
               _navItem(
                 _FinanceSection.reports,
                 Icons.assessment_outlined,
@@ -271,6 +275,10 @@ class _FinanceViewState extends State<FinanceView> {
 
   Widget _featureBody() {
     return switch (_section) {
+      _FinanceSection.invoiceCreate => InvoiceCreateView(
+        controller: widget.controller,
+        onDone: () => setState(() => _section = _FinanceSection.ledger),
+      ),
       _FinanceSection.saleAudit => FinanceSaleAuditView(
         controller: widget.controller,
       ),

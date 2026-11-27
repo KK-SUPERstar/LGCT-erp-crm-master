@@ -4,6 +4,7 @@ import 'api_client.dart';
 import 'app_controller.dart';
 import 'finance_hub_common.dart';
 import 'format.dart';
+import 'product_thumbnail.dart';
 import 'theme.dart';
 
 class SalesPosView extends StatefulWidget {
@@ -479,10 +480,11 @@ class _SalesPosViewState extends State<SalesPosView> {
                   description: '更换关键词，或在商品管理中补充商品',
                 )
               : GridView.builder(
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(140),
                   padding: const EdgeInsets.only(bottom: 4),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 220,
-                    mainAxisExtent: 104,
+                    mainAxisExtent: 120,
                     crossAxisSpacing: 8,
                     mainAxisSpacing: 8,
                   ),
@@ -517,15 +519,29 @@ class _SalesPosViewState extends State<SalesPosView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                financeText(product['name'], fallback: '商品'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  height: 1.28,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ProductThumbnail(
+                    controller: widget.controller,
+                    imageKey: financeText(product['image'], fallback: ''),
+                    size: 44,
+                    radius: 7,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      financeText(product['name'], fallback: '商品'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.28,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const Spacer(),
               Text(

@@ -13,6 +13,7 @@ class Product {
   final String supplierId;
   final String auditStatus;
   final String? supplierName;
+  final String image;
 
   Product({
     required this.id,
@@ -29,6 +30,7 @@ class Product {
     this.supplierId = '',
     this.auditStatus = '',
     this.supplierName,
+    this.image = '',
   });
 
   double get available => stock - reserved;
@@ -56,6 +58,7 @@ class Product {
       supplierName: supplier is Map
           ? (supplier['name'] ?? '').toString()
           : null,
+      image: (json['image'] ?? '').toString(),
     );
   }
 }

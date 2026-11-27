@@ -173,9 +173,9 @@ class AppController extends ChangeNotifier {
       final canSale = hasModule('sale') || canInventory;
       final canCustomer = hasModule('customer');
       final canFinance = hasModule('finance');
+      final canInvoice = hasModule('invoice');
       // 销售开单、采购建单与仓库盘点都需要读取商品目录；商品维护写操作仍单独控制。
       final canReadProducts = canProduct || canSale || canPurchase;
-      final canReadClients = canCustomer;
 
       products = canReadProducts ? await api.listProducts() : const [];
       if (canInventory) {
@@ -227,7 +227,20 @@ class AppController extends ChangeNotifier {
         salePage = const PageData(page: 1, count: 0, size: 10);
         saleStats = const SaleStats.empty();
       }
-      clients = canReadClients ? await api.listClients() : const [];
+      if (canCustomer) {
+        clients = await api.listClients();
+      } else if (canInvoice) {
+        // 发票开单需要客户下拉，但客户实体本身仍属于 customer 模块；
+        // 没有客户权限时允许读取失败，避免因此阻断整个工作台。
+        try {
+          clients = await api.listClients();
+        } on ApiException catch (e) {
+          if (e.status == 401) rethrow;
+          clients = const [];
+        }
+      } else {
+        clients = const [];
+      }
       if (canFinance) {
         receivables = await api.listReceivables();
         payables = await api.listPayables();
@@ -356,6 +369,7 @@ class AppController extends ChangeNotifier {
     required double costPrice,
     required double retailPrice,
     String description = '',
+    String? image,
   }) async {
     try {
       final message = await api.createProduct(
@@ -367,6 +381,7 @@ class AppController extends ChangeNotifier {
         costPrice: costPrice,
         retailPrice: retailPrice,
         description: description,
+        image: image,
       );
       await refresh(silent: true);
       return MutationResult.success(message);
@@ -391,6 +406,7 @@ class AppController extends ChangeNotifier {
     required double costPrice,
     required double retailPrice,
     String description = '',
+    String? image,
   }) async {
     try {
       final message = await api.updateProduct(
@@ -403,6 +419,7 @@ class AppController extends ChangeNotifier {
         costPrice: costPrice,
         retailPrice: retailPrice,
         description: description,
+        image: image,
       );
       await refresh(silent: true);
       return MutationResult.success(message);
@@ -728,6 +745,38 @@ class AppController extends ChangeNotifier {
       return MutationResult.failure(e.message);
     } catch (e) {
       return MutationResult.failure('销售单创建失败：$e');
+    }
+  }
+
+  Future<MutationResult> createInvoice({
+    required String clientId,
+    required List<Map<String, dynamic>> items,
+    required double taxRate,
+    required double discount,
+    required String date,
+    String? expiredDate,
+    required List<Map<String, dynamic>> files,
+  }) async {
+    try {
+      final message = await api.createInvoice(
+        client: clientId,
+        items: items,
+        taxRate: taxRate,
+        discount: discount,
+        date: date,
+        expiredDate: expiredDate,
+        files: files,
+      );
+      await refresh(silent: true);
+      return MutationResult.success(message);
+    } on ApiException catch (e) {
+      if (e.status == 401) {
+        await logout();
+        return const MutationResult.failure('登录已过期，请重新登录');
+      }
+      return MutationResult.failure(e.message);
+    } catch (e) {
+      return MutationResult.failure('发票创建失败：$e');
     }
   }
 

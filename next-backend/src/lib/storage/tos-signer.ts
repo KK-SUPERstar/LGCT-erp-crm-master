@@ -5,6 +5,10 @@
 import { createHash, createHmac } from 'node:crypto';
 
 export type TosPresignMethod = 'GET' | 'PUT';
+export type TosImageVariant = 'original' | 'thumbnail';
+
+/** 商品缩略图固定规格：256×256 居中裁剪，输出 WebP。 */
+export const TOS_THUMBNAIL_PROCESS = 'image/resize,w_256,h_256,m_fill/format,webp';
 
 export interface TosConfig {
   ak: string;
@@ -18,6 +22,8 @@ export interface TosConfig {
 export interface TosPresignInput {
   method: TosPresignMethod;
   key: string;
+  /** 服务端白名单生成的图片处理表达式，例如 TOS_THUMBNAIL_PROCESS。 */
+  process?: string;
   config?: TosConfig;
   now?: Date;
 }
@@ -105,6 +111,12 @@ export function presignTosUrl(input: TosPresignInput) {
     throw tosError('method 仅支持 PUT（上传）或 GET（下载）');
   }
   const key = validateKey(input.key);
+  const process = (input.process || '').trim();
+  if (process) {
+    if (process.length > 512 || !/^[A-Za-z0-9_,./-]+$/.test(process)) {
+      throw tosError('图片处理参数无效');
+    }
+  }
   const config = input.config || getTosConfig();
   const now = input.now || new Date();
   if (Number.isNaN(now.getTime())) throw tosError('签名时间无效', 500);
@@ -122,6 +134,8 @@ export function presignTosUrl(input: TosPresignInput) {
     'X-Tos-Expires': String(config.expiresIn),
     'X-Tos-SignedHeaders': 'host',
   };
+  // 图片处理参数必须参与 canonical query 与签名，不能只在生成 URL 后追加。
+  if (process) query['x-tos-process'] = process;
   const canonicalQuery = Object.entries(query)
     .map(([name, value]) => [encodeRfc3986(name), encodeRfc3986(value)] as const)
     .sort(([nameA, valueA], [nameB, valueB]) =>
@@ -156,6 +170,8 @@ export function presignTosUrl(input: TosPresignInput) {
     url: `https://${host}${canonicalUri}?${canonicalQuery}&X-Tos-Signature=${signature}`,
     method: input.method,
     key,
+    bucket: config.bucket,
+    process,
     expiresIn: config.expiresIn,
     expiresAt: new Date(now.getTime() + config.expiresIn * 1000).toISOString(),
   };

@@ -5,14 +5,11 @@ import 'detail_sheet.dart';
 import 'format.dart';
 import 'models.dart';
 import 'product_editor_dialog.dart';
+import 'product_thumbnail.dart';
 import 'theme.dart';
 
 class ProductView extends StatefulWidget {
-  const ProductView({
-    super.key,
-    required this.controller,
-    this.title = '商品管理',
-  });
+  const ProductView({super.key, required this.controller, this.title = '商品管理'});
 
   final AppController controller;
   final String title;
@@ -156,6 +153,7 @@ class _ProductViewState extends State<ProductView> {
                               final product = visible[index];
                               return _ProductRow(
                                 product: product,
+                                controller: controller,
                                 onTap: () => showProductSheet(
                                   context,
                                   product,
@@ -641,12 +639,14 @@ class _HeaderCell extends StatelessWidget {
 class _ProductRow extends StatelessWidget {
   const _ProductRow({
     required this.product,
+    required this.controller,
     required this.onTap,
     required this.onEdit,
     required this.onDelete,
   });
 
   final Product product;
+  final AppController controller;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -668,40 +668,53 @@ class _ProductRow extends StatelessWidget {
                 flex: 40,
                 child: Padding(
                   padding: const EdgeInsets.only(left: 18, right: 8),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              product.name,
+                      ProductThumbnail(
+                        controller: controller,
+                        imageKey: product.image,
+                        size: 34,
+                        radius: 6,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    product.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.ink,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                ),
+                                if (product.auditStatus == 'pending') ...[
+                                  const SizedBox(width: 5),
+                                  const _PendingPriceTag(),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              product.description.isEmpty
+                                  ? '库存 ${formatQty(product.stock)} ${product.unit}'
+                                  : product.description,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 12.5,
-                                color: AppColors.ink,
-                                height: 1.2,
+                                fontSize: 9.5,
+                                color: AppColors.faint,
                               ),
                             ),
-                          ),
-                          if (product.auditStatus == 'pending') ...[
-                            const SizedBox(width: 5),
-                            const _PendingPriceTag(),
                           ],
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        product.description.isEmpty
-                            ? '库存 ${formatQty(product.stock)} ${product.unit}'
-                            : product.description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          color: AppColors.faint,
                         ),
                       ),
                     ],

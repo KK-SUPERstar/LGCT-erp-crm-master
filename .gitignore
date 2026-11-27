@@ -1,0 +1,20 @@
+# 本地环境与凭据：绝不提交
+**/.env
+**/.env.*
+!**/.env.example
+session-owner-backup*.json
+
+# 本地会话、日志与临时文件
+*.log
+nul
+
+# 构建产物与依赖
+**/node_modules/
+**/.next/
+**/build/
+**/dist/
+**/.dart_tool/
+
+# 本地发布包与解压目录
+*.zip
+idurar_erp_native-Windows-*/

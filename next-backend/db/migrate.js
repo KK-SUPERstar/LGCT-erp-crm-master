@@ -50,6 +50,8 @@ const ALTERS = [
   )`,
   // 2026-11-21：供应商自动编号
   `ALTER TABLE "suppliers" ADD COLUMN IF NOT EXISTS "code" VARCHAR(64) DEFAULT ''`,
+  // 2026-11-25：商品图片使用 TOS 对象 key，客户端预览时再换取短期签名 URL
+  `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "image" VARCHAR(1024)`,
 ];
 
 /** 幂等序列：供应商编号发号器 */

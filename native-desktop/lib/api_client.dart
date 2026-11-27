@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -15,6 +16,43 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// 后端 `POST /api/storage/presign` 的返回结构。
+class PresignedStorageUrl {
+  const PresignedStorageUrl({
+    required this.url,
+    required this.method,
+    required this.key,
+    required this.expiresIn,
+    this.bucket = '',
+    this.variant = 'original',
+    this.process = '',
+    this.expiresAt,
+  });
+
+  final String url;
+  final String method;
+  final String key;
+  final int expiresIn;
+  final String bucket;
+  final String variant;
+  final String process;
+  final DateTime? expiresAt;
+
+  factory PresignedStorageUrl.fromApi(Map<String, dynamic> json) {
+    final raw = (json['result'] as Map?)?.cast<String, dynamic>() ?? json;
+    return PresignedStorageUrl(
+      url: (raw['url'] ?? '').toString(),
+      method: (raw['method'] ?? '').toString(),
+      key: (raw['key'] ?? '').toString(),
+      bucket: (raw['bucket'] ?? '').toString(),
+      variant: (raw['variant'] ?? 'original').toString(),
+      process: (raw['process'] ?? '').toString(),
+      expiresIn: (raw['expiresIn'] as num?)?.toInt() ?? 0,
+      expiresAt: DateTime.tryParse((raw['expiresAt'] ?? '').toString()),
+    );
+  }
+}
+
 class ApiClient {
   ApiClient({String baseUrl = 'http://127.0.0.1:8890'})
     : _baseUrl = normalizeBaseUrl(baseUrl);
@@ -22,6 +60,9 @@ class ApiClient {
   String _baseUrl;
   String? token;
   final http.Client _client = http.Client();
+
+  /// 商品缩略图缓存命名空间使用的固定存储桶；实际签名响应仍以后端 bucket 为准。
+  static const String storageBucket = 'myerp-lgct';
 
   String get baseUrl => _baseUrl;
 
@@ -294,6 +335,7 @@ class ApiClient {
     required double costPrice,
     required double retailPrice,
     String description = '',
+    String? image,
   }) async {
     final json = await _request(
       'POST',
@@ -307,6 +349,7 @@ class ApiClient {
         'costPrice': costPrice,
         'retailPrice': retailPrice,
         'description': description.trim(),
+        if (image != null) 'image': image.trim(),
       },
     );
     return (json['message'] ?? '商品创建成功').toString();
@@ -322,6 +365,7 @@ class ApiClient {
     required double costPrice,
     required double retailPrice,
     String description = '',
+    String? image,
   }) async {
     final json = await _request(
       'PATCH',
@@ -335,6 +379,7 @@ class ApiClient {
         'costPrice': costPrice,
         'retailPrice': retailPrice,
         'description': description.trim(),
+        if (image != null) 'image': image.trim(),
       },
     );
     return (json['message'] ?? '商品已保存').toString();
@@ -504,6 +549,103 @@ class ApiClient {
       body: {'client': client, 'items': items, 'note': note.trim()},
     );
     return (json['message'] ?? '销售单创建成功').toString();
+  }
+
+  /// 取得 TOS 预签名 URL。上传使用 PUT，预览使用 GET。
+  /// variant=thumbnail 时由后端加入固定的 256×256 WebP 图片处理规格。
+  Future<PresignedStorageUrl> presignStorage({
+    required String method,
+    required String key,
+    String variant = 'original',
+  }) async {
+    final json = await _request(
+      'POST',
+      'storage/presign',
+      body: {'method': method.toUpperCase(), 'key': key, 'variant': variant},
+      timeout: const Duration(seconds: 30),
+    );
+    return PresignedStorageUrl.fromApi(json);
+  }
+
+  /// 从预签名 URL 下载图片/文件。签名 URL 已包含授权，不附带业务登录 Token。
+  Future<Uint8List> downloadFromUrl(String url) async {
+    late http.Response response;
+    try {
+      response = await _client
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 60));
+    } on TimeoutException {
+      throw ApiException('图片下载超时，请检查网络后重试');
+    } catch (error) {
+      if (error is ApiException) rethrow;
+      throw ApiException('图片下载失败：$error');
+    }
+
+    if (response.statusCode == 403) {
+      throw ApiException('图片签名已失效或权限不足（HTTP 403）', 403);
+    }
+    if (response.statusCode == 404) {
+      throw ApiException('云端图片不存在（HTTP 404）', 404);
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException('图片下载失败（HTTP ${response.statusCode}）', response.statusCode);
+    }
+    if (response.bodyBytes.isEmpty) {
+      throw ApiException('图片下载结果为空');
+    }
+    return response.bodyBytes;
+  }
+
+  /// 客户端直传 TOS：刻意不设置 Content-Type，也不携带业务登录 Token。
+  /// 预签名 URL 本身已经包含授权信息，后端不代理文件流量。
+  Future<void> uploadToPresignedUrl({
+    required String url,
+    required List<int> bytes,
+  }) async {
+    late http.Response response;
+    try {
+      final request = http.Request('PUT', Uri.parse(url))..bodyBytes = bytes;
+      final streamed = await _client
+          .send(request)
+          .timeout(const Duration(minutes: 5));
+      response = await http.Response.fromStream(streamed);
+    } on TimeoutException {
+      throw ApiException('文件上传超时，请检查网络后重试');
+    } catch (error) {
+      if (error is ApiException) rethrow;
+      throw ApiException('文件上传失败：$error');
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException('文件上传失败（HTTP ${response.statusCode}）');
+    }
+  }
+
+  Future<String> createInvoice({
+    required String client,
+    required List<Map<String, dynamic>> items,
+    required double taxRate,
+    required double discount,
+    required String date,
+    String? expiredDate,
+    required List<Map<String, dynamic>> files,
+  }) async {
+    final json = await _request(
+      'POST',
+      'invoice/create',
+      body: {
+        'client': client,
+        'items': items,
+        'taxRate': taxRate,
+        'discount': discount,
+        'date': date,
+        if (expiredDate != null && expiredDate.isNotEmpty)
+          'expiredDate': expiredDate,
+        'files': files,
+      },
+      timeout: const Duration(seconds: 30),
+    );
+    return (json['message'] ?? '发票创建成功').toString();
   }
 
   Future<String> auditSalePrice({

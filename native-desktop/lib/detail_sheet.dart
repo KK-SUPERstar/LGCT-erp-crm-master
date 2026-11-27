@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'app_controller.dart';
 import 'format.dart';
 import 'models.dart';
+import 'product_image_preview.dart';
+import 'product_thumbnail.dart';
 import 'stock_entry_dialog.dart';
 import 'theme.dart';
 
@@ -181,20 +183,21 @@ class _ProductSheet extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: AppColors.brandSoft,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.inventory_2_outlined,
-                          size: 23,
-                          color: AppColors.brand,
-                        ),
+                      ProductThumbnail(
+                        controller: controller,
+                        imageKey: product.image,
+                        size: 64,
+                        radius: 10,
+                        fallbackIcon: Icons.inventory_2_outlined,
+                        onTap: product.image.trim().isEmpty
+                            ? null
+                            : () => showProductImagePreview(
+                                context,
+                                controller: controller,
+                                imageKey: product.image,
+                              ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

@@ -98,6 +98,7 @@ module.exports = {
     "retailPrice" NUMERIC(18,4) DEFAULT 0,
     "minStock" NUMERIC(18,4) DEFAULT 0,
     "description" TEXT,
+    "image" VARCHAR(1024),
     "auditStatus" VARCHAR(512) DEFAULT 'approved',
     "pendingCostPrice" NUMERIC(18,4) DEFAULT 0,
     "pendingRetailPrice" NUMERIC(18,4) DEFAULT 0,
