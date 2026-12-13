@@ -15,6 +15,7 @@ import { NextResponse } from 'next/server';
 import { queryOne, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2, round4 } from '@/lib/db/num';
+import { toCents, centsToNumber, mulCents, sumCents } from '@/lib/db/money';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
@@ -120,12 +121,19 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       // 按商品校验可退数量，并记录原单单价（退货单价锁定原单，不接受前端改价）
       const soldMap = new Map<string, number>();
       const soldAmountMap = new Map<string, number>();
+      // 原单成本快照：退货必须按原单 costPrice 回冲，而不是当前 product.costPrice。
+      // 采购调价后若取当前成本，毛利与存货金额会同时失真且无法追溯。
+      const soldCostMap = new Map<string, { qty: number; cost: number }>();
       for (const it of sale.items || []) {
         const pid = typeof it.product === 'object' && it.product ? String(it.product._id || '') : String(it.product || '');
         if (!pid) continue;
         const q = Number(it.quantity || 0);
         soldMap.set(pid, (soldMap.get(pid) || 0) + q);
         soldAmountMap.set(pid, (soldAmountMap.get(pid) || 0) + q * (Number(it.price) || 0));
+        const prev = soldCostMap.get(pid) || { qty: 0, cost: 0 };
+        prev.qty += q;
+        prev.cost += q * (Number(it.costPrice) || 0);
+        soldCostMap.set(pid, prev);
       }
       const alreadyMap = await returnedQtyMap(tx, saleId);
       const missing: string[] = [];
@@ -144,9 +152,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         const soldAmt = soldAmountMap.get(String(p.productId)) || 0;
         p.price = sold > 0 ? round2(soldAmt / sold) : p.price;
         p.amount = round2(p.quantity * p.price);
+        // 成本同样锁定原单快照；历史单据没有 costPrice 时保留商品当前成本兜底
+        const snap = soldCostMap.get(String(p.productId));
+        if (snap && snap.qty > 0 && snap.cost > 0) {
+          p.costPrice = round4(snap.cost / snap.qty);
+        }
       }
-      const totalAmount = round2(prepared.reduce((s, p) => s + p.amount, 0));
-      const totalCost = round2(prepared.reduce((s, p) => s + p.quantity * p.costPrice, 0));
+      const totalAmountCents = sumCents(prepared.map((p) => mulCents(p.quantity, toCents(p.price))));
+      const totalCostCents = sumCents(prepared.map((p) => mulCents(p.quantity, toCents(p.costPrice))));
+      const totalAmount = centsToNumber(totalAmountCents);
+      const totalCost = centsToNumber(totalCostCents);
 
       // 金额上限：累计冲减不得超过原单金额
       const capped = round2(Number(sale.totalAmount || 0) - Number(sale.returnDeducted || 0));

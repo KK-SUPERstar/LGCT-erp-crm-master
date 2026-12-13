@@ -9,6 +9,7 @@ import { ENTITIES, EntityMeta } from '@/lib/entities';
 import { hydrateRefs } from '@/lib/db/hydrate';
 import { ok, notFound, fail } from '@/lib/http/response';
 import { pageParams, json, qs } from '@/lib/http/req';
+import { resolveTenant } from '@/lib/db/tenant';
 
 export interface Ctx {
   req: NextRequest;
@@ -30,8 +31,10 @@ const RESERVED_PARAMS = new Set([
 export async function handleList(ctx: Ctx) {
   const params = pageParams(qs(ctx.req));
   const { meta } = ctx;
-  const where: string[] = [`"removed" = false`];
-  const values: any[] = [];
+  // 多租户隔离：所有查询默认带 tenant_id 条件（值来自 JWT，用户无法伪造）
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const where: string[] = [`"removed" = false`, `"tenant_id" = $1`];
+  const values: any[] = [tenant];
 
   // 简单等值过滤（标量字段），排除分页保留字和 JSONB 数组字段
   const all = ctx.req.nextUrl.searchParams;
@@ -73,8 +76,10 @@ export async function handleList(ctx: Ctx) {
 
 /* ---------------- 全部 ---------------- */
 export async function handleListAll(ctx: Ctx) {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const rows = await query(
-    `SELECT * FROM "${ctx.meta.table}" WHERE "removed" = false ORDER BY "created" DESC`
+    `SELECT * FROM "${ctx.meta.table}" WHERE "removed" = false AND "tenant_id" = $1 ORDER BY "created" DESC`,
+    [tenant]
   );
   await hydrateRefs(rows, ctx.meta?.refs);
   return ok(rows);
@@ -82,9 +87,10 @@ export async function handleListAll(ctx: Ctx) {
 
 /* ---------------- 读取 ---------------- */
 export async function handleRead(ctx: Ctx) {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const row = await queryOne(
-    `SELECT * FROM "${ctx.meta.table}" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
-    [ctx.id]
+    `SELECT * FROM "${ctx.meta.table}" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [ctx.id, tenant]
   );
   if (!row) return notFound();
   await hydrateRefs([row], ctx.meta?.refs);
@@ -94,7 +100,11 @@ export async function handleRead(ctx: Ctx) {
 /* ---------------- 创建 ---------------- */
 export async function handleCreate(ctx: Ctx) {
   const body = await json(ctx.req);
-  const data: Record<string, any> = { createdBy: ctx.admin._id };
+  // 租户由服务端写入，忽略前端传入的 tenant_id，避免越权写入他人租户
+  const data: Record<string, any> = {
+    createdBy: ctx.admin._id,
+    tenant_id: resolveTenant(ctx.admin?.tenantId, ctx.req),
+  };
   for (const k of ctx.meta.writable) {
     if (body[k] !== undefined) data[k] = body[k];
   }
@@ -132,6 +142,7 @@ export async function handleCreate(ctx: Ctx) {
 /* ---------------- 更新 ---------------- */
 export async function handleUpdate(ctx: Ctx) {
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const sets: string[] = [];
   const values: any[] = [ctx.id];
   for (const k of ctx.meta.writable) {
@@ -143,14 +154,15 @@ export async function handleUpdate(ctx: Ctx) {
   if (sets.length) {
     values.push(new Date());
     sets.push(`"updated" = $${values.length}`);
+    values.push(tenant);
     await execute(
-      `UPDATE "${ctx.meta.table}" SET ${sets.join(', ')} WHERE "_id" = $1 AND "removed" = false`,
+      `UPDATE "${ctx.meta.table}" SET ${sets.join(', ')} WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $${values.length}`,
       values
     );
   }
   const row = await queryOne(
-    `SELECT * FROM "${ctx.meta.table}" WHERE "_id" = $1 AND "removed" = false`,
-    [ctx.id]
+    `SELECT * FROM "${ctx.meta.table}" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+    [ctx.id, tenant]
   );
   if (!row) return notFound();
   return ok(row, '更新成功');
@@ -158,9 +170,10 @@ export async function handleUpdate(ctx: Ctx) {
 
 /* ---------------- 删除（软删） ---------------- */
 export async function handleDelete(ctx: Ctx) {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const res = await execute(
-    `UPDATE "${ctx.meta.table}" SET "removed" = true, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
-    [ctx.id]
+    `UPDATE "${ctx.meta.table}" SET "removed" = true, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+    [ctx.id, tenant]
   );
   if (res === 0) return notFound();
   return ok(null, '删除成功');
@@ -170,7 +183,15 @@ export async function handleDelete(ctx: Ctx) {
 export async function handleSearch(ctx: Ctx) {
   const all = ctx.req.nextUrl.searchParams;
   const q = (all.get('q') || '').trim();
-  const fields = all.get('fields')?.split(',').filter(Boolean) || ctx.meta.searchable;
+  // fields 来自请求参数，必须与实体声明的 searchable 求交集后再拼入 SQL。
+  // 历史实现直接使用请求值，双引号可被闭合，构成注入面（handleList 的过滤字段
+  // 是遍历 meta.writable 白名单，写法正确，唯独这里漏了）。
+  const allowed = ctx.meta?.searchable ?? [];
+  const requested = (all.get('fields') || '')
+    .split(',')
+    .map((f) => f.trim())
+    .filter(Boolean);
+  const fields = requested.length ? requested.filter((f) => allowed.includes(f)) : allowed;
   let rows: any[] = [];
   if (q && fields.length) {
     const ors = fields.map((f) => `"${f}"::text ILIKE $1`);

@@ -6,8 +6,9 @@ import bcrypt from 'bcryptjs';
 import { queryOne, query, execute } from '@/lib/db/pool';
 import { resolvePermissions, MODULES } from '@/lib/permissions';
 import { genId } from '@/lib/db/num';
-
-const JWT_SECRET = () => process.env.JWT_SECRET || 'JWT_SECRET';
+import { jwtSecret } from './secret';
+import { readTokenFromCookie } from './cookie';
+import { sanitizeTenant } from '@/lib/db/tenant';
 
 export interface Admin {
   _id: string;
@@ -19,17 +20,21 @@ export interface Admin {
   permissions?: string[];
   permissionMode?: string;
   photo?: string;
+  /** 租户标识（多租户隔离用）；缺省为 'default' */
+  tenantId?: string;
 }
 
 /** 从 Authorization: Bearer <token> 提取并校验，返回 admin 或 null */
 export async function authenticate(req: Request): Promise<Admin | null> {
   const authHeader = req.headers.get('authorization');
-  const token = authHeader && authHeader.split(' ')[1];
+  const headerToken = authHeader && authHeader.split(' ')[1];
+  // Cookie 通道（Web 端 HttpOnly，JS 读不到）；header 通道供桌面端/移动端使用
+  const token = headerToken || readTokenFromCookie(req);
   if (!token) return null;
 
   let verified: any;
   try {
-    verified = jwt.verify(token, JWT_SECRET());
+    verified = jwt.verify(token, jwtSecret());
   } catch {
     return null;
   }
@@ -59,6 +64,7 @@ export async function authenticate(req: Request): Promise<Admin | null> {
     permissions: admin.permissions || [],
     permissionMode: admin.permissionMode,
     photo: admin.photo,
+    tenantId: sanitizeTenant(admin.tenant_id),
   };
 }
 
@@ -67,6 +73,12 @@ export interface LoginInput {
   password: string;
   remember?: boolean;
 }
+
+/**
+ * 「记住我」有效期（天）。
+ * 历史实现是 365 天，令牌一旦泄露就有整年窗口；14 天在免登录体验与安全之间取平衡。
+ */
+export const REMEMBER_DAYS = 14;
 
 /** 登录：校验密码，签发 JWT，写入 loggedSessions */
 export async function login(input: LoginInput) {
@@ -77,9 +89,10 @@ export async function login(input: LoginInput) {
       : `SELECT * FROM "admins" WHERE "name" = $1 AND "removed" = false LIMIT 1`,
     [keyword]
   );
+  // 账号不存在与密码错误返回同一文案，避免攻击者用 404/403 差异枚举有效账号
   if (!admin) {
-    const err: any = new Error('No account with this email has been registered.');
-    err.status = 404;
+    const err: any = new Error('账号或密码错误');
+    err.status = 401;
     throw err;
   }
 
@@ -100,8 +113,8 @@ export async function login(input: LoginInput) {
     throw err;
   }
 
-  const token = jwt.sign({ id: admin._id }, JWT_SECRET(), {
-    expiresIn: input.remember ? 365 * 24 + 'h' : '24h',
+  const token = jwt.sign({ id: admin._id, tid: sanitizeTenant(admin.tenant_id) }, jwtSecret(), {
+    expiresIn: input.remember ? REMEMBER_DAYS * 24 + 'h' : '24h',
   });
 
   // 追加到 loggedSessions（JSONB 数组）
@@ -123,7 +136,7 @@ export async function login(input: LoginInput) {
     email: admin.email,
     photo: admin.photo,
     token,
-    maxAge: input.remember ? 365 : null,
+    maxAge: input.remember ? REMEMBER_DAYS : null,
   };
 }
 

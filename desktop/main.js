@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DEFAULT_URL = 'http://127.0.0.1:3000';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const rawUrl = String(process.env.ERP_CLIENT_URL || DEFAULT_URL).trim();
 const APP_URL = normalizeUrl(rawUrl);
 const APP_ORIGIN = new URL(APP_URL).origin;
@@ -12,9 +13,21 @@ const STATE_FILE = () => path.join(app.getPath('userData'), 'window-state.json')
 
 let mainWindow = null;
 
+/**
+ * 归一化 ERP 地址。
+ *
+ * 历史实现只判断能否 new URL()，于是 ERP_CLIENT_URL=http://evil.tld 就能让打包后的
+ * 客户端加载任意远程页面（钓鱼 + 凭据窃取），而 isAppUrl 只与自身 origin 比较，
+ * 完全失去防护意义。这里限制为 https 或回环地址的 http，并拒绝带凭据的 URL。
+ */
 function normalizeUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return DEFAULT_URL;
   try {
-    const url = new URL(value.includes('://') ? value : `http://${value}`);
+    const url = new URL(raw.includes('://') ? raw : `http://${raw}`);
+    const isLoopback = LOOPBACK_HOSTS.has(url.hostname);
+    const okScheme = url.protocol === 'https:' || (url.protocol === 'http:' && isLoopback);
+    if (!okScheme || url.username || url.password) return DEFAULT_URL;
     return url.toString().replace(/\/$/, '');
   } catch {
     return DEFAULT_URL;

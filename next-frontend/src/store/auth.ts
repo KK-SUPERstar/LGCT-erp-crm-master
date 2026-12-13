@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { post, setToken } from '@/lib/api';
+import { post } from '@/lib/api';
 
 export interface AuthUser {
   _id: string;
@@ -53,8 +53,8 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true });
         try {
           const result = await post<AuthUser>('login', loginData);
-          setToken(result.token); // 同步写入内存 token，确保紧随其后的请求立即带上鉴权
-          set({ current: result, isLoggedIn: true, isLoading: false });
+          // 会话由 HttpOnly Cookie 承载：前端不再持有 token，也不写入 localStorage
+          set({ current: { ...result, token: '' }, isLoggedIn: true, isLoading: false });
           window.localStorage.removeItem('isLogout');
         } catch (err) {
           set({ isLoading: false });
@@ -68,7 +68,6 @@ export const useAuthStore = create<AuthState>()(
         } catch {
           /* ignore */
         }
-        setToken(null); // 清除内存 token
         set({ current: null, isLoggedIn: false });
         window.localStorage.setItem('isLogout', 'true');
       },
@@ -90,7 +89,11 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'auth',
-      partialize: (state) => ({ current: state.current, isLoggedIn: state.isLoggedIn }),
+      // 不持久化 token：会话在 HttpOnly Cookie 中，localStorage 只保留展示用身份
+      partialize: (state) => ({
+        current: state.current ? { ...state.current, token: '' } : null,
+        isLoggedIn: state.isLoggedIn,
+      }),
     }
   )
 );

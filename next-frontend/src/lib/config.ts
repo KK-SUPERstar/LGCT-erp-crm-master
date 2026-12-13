@@ -6,10 +6,33 @@
 
 const DEFAULT_BACKEND = 'http://localhost:8890';
 
+/** 回环地址允许走明文 http（本地后端），其余一律要求 https */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/**
+ * 归一化登录页填写的服务器地址。
+ *
+ * 历史实现直接信任 localStorage 里的 server_url，登录页可被诱导填成攻击者地址，
+ * 用户随后把账号密码提交到该主机。这里限制为 https 或回环地址的 http，
+ * 并拒绝带凭据的 URL；不合法时返回空串（回落到默认后端）。
+ */
+function normalizeServerUrl(value: string): string {
+  const raw = String(value || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  try {
+    const url = new URL(raw.includes('://') ? raw : `http://${raw}`);
+    const okScheme =
+      url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname));
+    if (!okScheme || url.username || url.password) return '';
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
 function readServerUrl(): string {
   try {
-    const v = window.localStorage.getItem('server_url');
-    if (v && v.trim()) return v.trim().replace(/\/+$/, '');
+    return normalizeServerUrl(window.localStorage.getItem('server_url') || '');
   } catch {
     /* ignore */
   }

@@ -72,6 +72,31 @@ export function parseUri(uri: string | undefined) {
   return parsePostgresUrl(uri);
 }
 
+/**
+ * 语句级超时：历史实现没有任何 statement_timeout，单条慢查询会长期占用连接，
+ * 配合 catch-all 单点路由可直接把全站拖死。可用 DB_STATEMENT_TIMEOUT_MS 覆盖。
+ */
+function statementTimeoutMs(): number {
+  const raw = Number(process.env.DB_STATEMENT_TIMEOUT_MS || 15000);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : 15000;
+}
+
+/** 事务空闲超时：防止忘记提交的事务永久占住连接 */
+function idleInTxnTimeoutMs(): number {
+  const raw = Number(process.env.DB_IDLE_IN_TXN_TIMEOUT_MS || 30000);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : 30000;
+}
+
+/**
+ * TLS 校验策略：默认 rejectUnauthorized=true。
+ * 只有显式设置 DB_TLS_REJECT_UNAUTHORIZED=false 才关闭（仅限自签证书的隔离网络），
+ * 历史实现无条件关闭校验，DB 连接可被中间人读取/篡改。
+ */
+function tlsOptions(): { rejectUnauthorized: boolean } {
+  const relaxed = String(process.env.DB_TLS_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+  return { rejectUnauthorized: relaxed !== 'false' };
+}
+
 function poolOptions(endpoint: DbEndpoint, settings: PoolSettings) {
   return {
     host: endpoint.host,
@@ -79,10 +104,12 @@ function poolOptions(endpoint: DbEndpoint, settings: PoolSettings) {
     database: endpoint.database,
     user: endpoint.user,
     password: endpoint.password,
-    ...(endpoint.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
+    ...(endpoint.ssl ? { ssl: tlsOptions() } : {}),
     max: settings.max,
     idleTimeoutMillis: settings.idleTimeoutMillis,
     connectionTimeoutMillis: settings.connectionTimeoutMillis,
+    statement_timeout: statementTimeoutMs(),
+    idle_in_transaction_session_timeout: idleInTxnTimeoutMs(),
   };
 }
 
@@ -146,8 +173,9 @@ async function canConnect(endpoint: DbEndpoint, timeoutMs = 5000): Promise<boole
     database: endpoint.database,
     user: endpoint.user,
     password: endpoint.password,
-    ...(endpoint.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
+    ...(endpoint.ssl ? { ssl: tlsOptions() } : {}),
     connectionTimeoutMillis: timeoutMs,
+    statement_timeout: statementTimeoutMs(),
   });
   try {
     await client.connect();
@@ -368,7 +396,7 @@ export async function testDbConnection(endpoint: DbEndpoint): Promise<{
     database: endpoint.database,
     user: endpoint.user,
     password: endpoint.password,
-    ...(endpoint.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
+    ...(endpoint.ssl ? { ssl: tlsOptions() } : {}),
     connectionTimeoutMillis: 10000,
   });
   try {

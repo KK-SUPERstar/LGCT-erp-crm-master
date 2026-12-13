@@ -113,14 +113,31 @@ export function DataTable<T>({
   const allChecked = pageKeys.length > 0 && pageKeys.every((k) => selected.has(k));
   const someChecked = pageKeys.some((k) => selected.has(k));
 
-  // 记住已经勾选过的行对象，翻页/换筛选后仍能拿到跨页已选项
-  data.forEach((row) => rowCache.current.set(rowKey(row), row));
+  const pageRows = useMemo(() => {
+    const map = new Map<string, T>();
+    data.forEach((row) => map.set(rowKey(row), row));
+    return map;
+  }, [data, rowKey]);
+
+  // 只缓存已选中的行对象：本页最新数据优先，缓存仅用于补足跨页已选项。
+  // 取消选择或翻页离开的未选行不会被保留，缓存规模始终受已选数量约束。
+  useEffect(() => {
+    const cache = rowCache.current;
+    const chosen = new Set(selectedKeys);
+    pageRows.forEach((row, key) => {
+      if (chosen.has(key)) cache.set(key, row);
+    });
+    for (const key of Array.from(cache.keys())) {
+      if (!chosen.has(key)) cache.delete(key);
+    }
+  }, [pageRows, selectedKeys]);
+
   const selectedRows = useMemo(
     () =>
       selectedKeys
-        .map((key) => rowCache.current.get(key))
+        .map((key) => pageRows.get(key) ?? rowCache.current.get(key))
         .filter((row): row is T => Boolean(row)),
-    [selectedKeys]
+    [selectedKeys, pageRows]
   );
 
   const toggleAll = (checked: boolean) => {

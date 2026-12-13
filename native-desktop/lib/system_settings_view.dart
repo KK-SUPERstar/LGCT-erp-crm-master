@@ -9,6 +9,7 @@ import 'image_cache_service.dart';
 import 'models.dart';
 import 'session_store.dart';
 import 'settings_store.dart';
+import 'settings_models.dart';
 import 'theme.dart';
 
 class SystemSettingsView extends StatefulWidget {
@@ -33,12 +34,12 @@ class _SystemSettingsViewState extends State<SystemSettingsView> {
   };
   static const _platforms = ['自建外部系统', '电商平台', '线下门店 POS'];
   static const _engines = [
-    _EnginePreset('supabase', 'Supabase', 5432, true),
-    _EnginePreset('neon', 'Neon', 5432, true),
-    _EnginePreset('aliyun', '阿里云 RDS PostgreSQL', 5432, true),
-    _EnginePreset('tencent', '腾讯云 PostgreSQL', 5432, true),
-    _EnginePreset('huawei', '华为云 RDS PostgreSQL', 5432, true),
-    _EnginePreset('selfhost', '自建 / 其他 PostgreSQL', 5432, false),
+    EnginePreset('supabase', 'Supabase', 5432, true),
+    EnginePreset('neon', 'Neon', 5432, true),
+    EnginePreset('aliyun', '阿里云 RDS PostgreSQL', 5432, true),
+    EnginePreset('tencent', '腾讯云 PostgreSQL', 5432, true),
+    EnginePreset('huawei', '华为云 RDS PostgreSQL', 5432, true),
+    EnginePreset('selfhost', '自建 / 其他 PostgreSQL', 5432, false),
   ];
 
   final ScrollController _scroll = ScrollController();
@@ -2685,11 +2686,4 @@ class _LocalConfigNote extends StatelessWidget {
   }
 }
 
-class _EnginePreset {
-  final String value;
-  final String label;
-  final int port;
-  final bool ssl;
-
-  const _EnginePreset(this.value, this.label, this.port, this.ssl);
 }

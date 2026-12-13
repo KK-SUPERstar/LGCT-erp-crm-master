@@ -26,10 +26,21 @@ class SessionStore {
   /// 用于下次启动登录页回填上次使用的后端地址。
   File get _connectionFile => File('${_dir.path}\\connection.json');
 
+  /// 令牌是否允许落盘。
+  ///
+  /// 历史实现把长效 Bearer token 明文写进 session.json（位于 %APPDATA%），
+  /// 同一用户下的任意程序都能读走并直接接管账号。默认改为不落盘——每次启动
+  /// 重新登录；确需免登录体验时显式设置 ERP_PERSIST_TOKEN=1 恢复旧行为。
+  static bool get persistToken =>
+      (Platform.environment['ERP_PERSIST_TOKEN'] ?? '').trim() == '1';
+
   Future<void> save(String baseUrl, AuthUser user) async {
+    final userJson = user.toJson();
+    // load() 对空 token 返回 null，从而走登录流程
+    if (!persistToken) userJson['token'] = '';
     final data = {
       'baseUrl': baseUrl,
-      'user': user.toJson(),
+      'user': userJson,
       'savedAt': DateTime.now().toIso8601String(),
     };
     await _file.writeAsString(jsonEncode(data), flush: true);

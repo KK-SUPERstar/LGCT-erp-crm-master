@@ -4,7 +4,8 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- 穿山甲广告 SDK：判断网络状态，用于控制素材下载与广告请求 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <!-- ACCESS_WIFI_STATE 由广告 SDK 的 AAR 合并带入，业务不需要，显式移除 -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove"/>
     <!-- 穿山甲 SDK 会通过 AAR 合并带入以下敏感权限，业务上并不需要，
          这里显式移除，避免应用商店审核与用户隐私质疑 -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove"/>

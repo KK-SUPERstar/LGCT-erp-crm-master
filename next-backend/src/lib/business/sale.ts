@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2, round4 } from '@/lib/db/num';
+import { toCents, centsToNumber, mulCents, sumCents } from '@/lib/db/money';
 import { ok, fail, notFound } from '@/lib/http/response';
 import { json, pageParams, qs } from '@/lib/http/req';
 import { hydrateRefs } from '@/lib/db/hydrate';
@@ -68,7 +69,8 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       quantity,
       price,
       costPrice: Number(product.costPrice) || 0,
-      amount: round2(quantity * price),
+      // 金额一律走整数分：quantity × price 不再用浮点相乘
+      amount: centsToNumber(mulCents(quantity, toCents(price))),
     });
   }
 
@@ -85,8 +87,11 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     }
   }
 
-  const totalAmount = round2(prepared.reduce((s, p) => s + p.amount, 0));
-  const totalCost = round2(prepared.reduce((s, p) => s + p.quantity * p.costPrice, 0));
+  // 合计用整数分累加：0.1+0.2 类误差不会进 totalAmount/totalCost
+  const totalAmountCents = sumCents(prepared.map((p) => mulCents(p.quantity, toCents(p.price))));
+  const totalCostCents = sumCents(prepared.map((p) => mulCents(p.quantity, toCents(p.costPrice))));
+  const totalAmount = centsToNumber(totalAmountCents);
+  const totalCost = centsToNumber(totalCostCents);
 
   try {
     return await withTransaction(async (tx) => {
@@ -118,7 +123,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
          ("_id","removed","number","createdBy","client","date","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","updated","created")
          VALUES ($1,false,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,0,'unpaid','[]'::jsonb,$10,$11,$12,'open',0,'confirmed',$13,'pending','pending',now(),now())`,
         [saleId, number, ctx.admin._id, client, date ? new Date(date) : new Date(), JSON.stringify(itemsJson),
-         totalAmount, totalCost, round2(totalAmount - totalCost), receivableStatus,
+         totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
          autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
          note?.trim() || null]
       );
@@ -166,10 +171,19 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         for (const f of flows.rows) {
           const qty = Number(f.quantity) || 0;
           const delta = f.type === 'in' ? -qty : qty;
-          await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now() WHERE "_id" = $1`,
+          // 回补同样要设下限：审核期曾加库存（saleAudit in）、期间又被售出时，
+          // 无下限的减法会把库存扣成负数。这里宁可让删单失败，也不做负库存。
+          const upd = await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+             WHERE "_id" = $1 AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
             [f.product, delta]
           );
+          if ((upd.rowCount ?? 0) === 0) {
+            throw Object.assign(
+              new Error('库存不足，无法回滚该销售单的库存变动，请先核对库存流水'),
+              { status: 409 }
+            );
+          }
         }
         await tx.query(
           `UPDATE "inventories" SET "removed" = true
@@ -200,9 +214,11 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
      FROM "sales" WHERE "removed" = false AND "status" <> 'cancelled' ${dateWhere} ORDER BY "date" DESC`,
     dateVal
   );
-  const revenue = round2(rows.reduce((s, r) => s + Number(r.totalAmount), 0));
-  const cost = round2(rows.reduce((s, r) => s + Number(r.totalCost), 0));
-  return ok({ count: rows.length, revenue, cost, grossProfit: round2(revenue - cost), sales: rows });
+  const revenueCents = sumCents(rows.map((r) => toCents(r.totalAmount)));
+  const costCents = sumCents(rows.map((r) => toCents(r.totalCost)));
+  const revenue = centsToNumber(revenueCents);
+  const cost = centsToNumber(costCents);
+  return ok({ count: rows.length, revenue, cost, grossProfit: centsToNumber(revenueCents - costCents), sales: rows });
 }
 
 export async function receivables(ctx: Ctx): Promise<NextResponse> {
@@ -349,7 +365,9 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
           const delta = (oldQty.get(pid) || 0) - (newQty.get(pid) || 0); // 正=回补，负=补扣
           if (Math.abs(delta) < 0.0001) continue;
           const stockUpd = await tx.query(
-            `UPDATE "products" SET "stock" = "stock" + $2, "updated" = now()
+            // SET 必须带 COALESCE：stock 为 NULL 时 `NULL + $2` 仍是 NULL，
+            // 会把整列隐性清零（WHERE 的 COALESCE 判空挡不住 SET 侧）
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
              WHERE "_id" = $1 AND "removed" = false AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
             [pid, delta]
           );
@@ -516,13 +534,28 @@ export async function deliveryDetail(ctx: Ctx): Promise<NextResponse> {
 
 export async function delivery(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
-  await execute(
-    `UPDATE "sales" SET "deliveryStatus" = 'confirmed', "deliveryBy" = $2, "deliveryAt" = now(), "updated" = now()
-     WHERE "_id" = $1 AND "removed" = false`,
-    [id, ctx.admin._id]
-  );
-  const row = await queryOne(`SELECT * FROM "sales" WHERE "_id" = $1`, [id]);
-  return ok(row, '出库确认成功');
+  try {
+    return await withTransaction(async (tx) => {
+      // 行锁 + 事务：出库确认要与作废/退货互斥，历史实现是裸 UPDATE，无存在性与状态校验
+      const r = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
+        [id]
+      );
+      const row = r.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
+      if (row.status === 'cancelled') throw Object.assign(new Error('已作废的销售单不能出库'), { status: 400 });
+      if (row.deliveryStatus === 'confirmed') return ok(row, '该单已出库，无需重复操作');
+      await tx.query(
+        `UPDATE "sales" SET "deliveryStatus" = 'confirmed', "deliveryBy" = $2, "deliveryAt" = now(), "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false`,
+        [id, ctx.admin._id]
+      );
+      const updated = (await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id])).rows[0];
+      return ok(updated, '出库确认成功');
+    });
+  } catch (err: any) {
+    return fail(err.message || '出库确认失败', err.status || 500);
+  }
 }
 
 /**
@@ -603,18 +636,34 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
   if (action === 'receipt') {
     // 确认回单
     const status = body.status === 'rejected' || body.action === 'reject' ? 'rejected' : 'confirmed';
-    await execute(
-      `UPDATE "sales" SET
-         "receiptStatus" = $2,
-         "receiptConfirmedBy" = $3,
-         "receiptConfirmedAt" = now(),
-         "receiptNote" = $4,
-         "updated" = now()
-       WHERE "_id" = $1 AND "removed" = false`,
-      [id, status, ctx.admin._id, body.note || null]
-    );
-    const row = await queryOne(`SELECT * FROM "sales" WHERE "_id" = $1`, [id]);
-    return ok(row, status === 'confirmed' ? '回单已确认' : '回单已驳回');
+    try {
+      return await withTransaction(async (tx) => {
+        // 历史实现是裸 UPDATE：单据不存在也返回成功，且与作废/审核并发时会互相覆盖
+        const r = await tx.query(
+          `SELECT "receiptStatus" FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
+          [id]
+        );
+        const row0 = r.rows[0];
+        if (!row0) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
+        if (row0.receiptStatus === status) {
+          return ok(row0, '该单已是此回单状态，无需重复操作');
+        }
+        await tx.query(
+          `UPDATE "sales" SET
+             "receiptStatus" = $2,
+             "receiptConfirmedBy" = $3,
+             "receiptConfirmedAt" = now(),
+             "receiptNote" = $4,
+             "updated" = now()
+           WHERE "_id" = $1 AND "removed" = false`,
+          [id, status, ctx.admin._id, body.note || null]
+        );
+        const row = (await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id])).rows[0];
+        return ok(row, status === 'confirmed' ? '回单已确认' : '回单已驳回');
+      });
+    } catch (err: any) {
+      return fail(err.message || '回单确认失败', err.status || 500);
+    }
   }
 
   // 默认：确认应收（与审批中心 decide 同口径：自审隔离 + 幂等 + 行锁）

@@ -11,10 +11,11 @@ export interface ApiResponse<T = any> {
   [key: string]: any;
 }
 
-const TOKEN_KEY = 'auth';
-
-// 内存级 token 缓存：登录时同步写入，避免依赖 persist 异步写 localStorage 的时序，
-// 解决「登录成功后紧接着的请求仍 401」的问题。
+// 内存级 token 缓存。
+//
+// Web 端会话已改由 HttpOnly Cookie 承载（JS 读不到 token，XSS 无法窃取），
+// 因此这里不再从 localStorage 读取。保留内存缓存仅供桌面端/移动端等
+// 显式调用 setToken 的场景使用。
 let memoryToken: string | null = null;
 
 /** 同步写入内存 token 缓存（登录/登出时调用） */
@@ -22,20 +23,9 @@ export function setToken(token: string | null) {
   memoryToken = token;
 }
 
-/** 从内存缓存或 localStorage 读取 token */
+/** 读取内存 token（Web 端通常为 null，请求靠 Cookie 自动携带） */
 export function getToken(): string | null {
-  if (memoryToken) return memoryToken;
-  try {
-    const raw = window.localStorage.getItem(TOKEN_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    // 兼容 Zustand persist 的结构：{ state: { current, isLoggedIn }, version }
-    // 也兼容直接存 { current, isLoggedIn } 的旧格式
-    const current = parsed?.state?.current ?? parsed?.current;
-    return current?.token || null;
-  } catch {
-    return null;
-  }
+  return memoryToken;
 }
 
 /** 创建带鉴权的 axios 实例 */
@@ -74,15 +64,12 @@ export function createClient() {
       }
       const status = error?.response?.status;
       if (status === 401 && typeof window !== 'undefined') {
+        // token 失效：清理本地登录态并回登录页（token 在 HttpOnly Cookie 中，此处只清 UI 状态）
         try {
-          const auth = JSON.parse(window.localStorage.getItem(TOKEN_KEY) || 'null');
-          const current = auth?.state?.current ?? auth?.current;
-          if (current) {
-            // 已有登录态但 token 失效 → 清空并跳登录
-            window.localStorage.removeItem(TOKEN_KEY);
-            if (!window.location.pathname.startsWith('/login')) {
-              window.location.href = '/login';
-            }
+          window.localStorage.removeItem('auth');
+          window.localStorage.removeItem('isLogout');
+          if (!window.location.pathname.startsWith('/login')) {
+            window.location.href = '/login';
           }
         } catch {
           /* ignore */

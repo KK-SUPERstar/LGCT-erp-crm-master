@@ -81,7 +81,22 @@ export function ProductImportDrawer({
         autoCreatedProducts: data.autoCreatedProducts || 0,
         failures: data.failures || [],
       });
-      toast.success(`导入完成：成功 ${data.successCount || 0} 条`);
+      // 批量导入是逐行事务，部分成功是常态：有失败就必须给 warning，
+      // 不能一律 toast.success（历史问题：一半失败但界面提示「导入完成」）
+      const success = Number(data.successCount || 0);
+      const fail = Number(data.failCount || 0);
+      if (fail > 0) {
+        toast.warning(`导入完成：成功 ${success} 条，失败 ${fail} 条`, {
+          description: data.failures?.length
+            ? data.failures
+                .slice(0, 3)
+                .map((f: any) => `第${f.row}行 ${f.barcode || ''} ${f.reason}`)
+                .join('；')
+            : undefined,
+        });
+      } else {
+        toast.success(`导入完成：成功 ${success} 条`);
+      }
       onDone?.();
       setRows([]);
       setFileName('');

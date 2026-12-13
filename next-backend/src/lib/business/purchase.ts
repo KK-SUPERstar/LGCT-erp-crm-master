@@ -155,23 +155,36 @@ export async function audit(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
-  const row0 = await queryOne<any>(`SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [id]);
-  if (!row0) return notFound('未找到该采购单');
-  if (row0.status === 'received') return fail('已收货的采购单不能再审核', 400);
-  if (row0.status === 'cancelled') return fail('已作废的采购单不能再审核', 400);
-  // 与销售价格审核同口径：非 owner 不能审核自己创建的单据
-  if (ctx.admin.role !== 'owner' && row0.createdBy && String(row0.createdBy) === String(ctx.admin._id)) {
-    return fail('不能审核自己创建的采购单，请由其他审核人处理', 403);
+  try {
+    return await withTransaction(async (tx) => {
+      // 行锁 + 事务：审核状态与收货/作废属同一状态机，必须原子。
+      // 历史实现是「事务外 SELECT 校验 → 裸 UPDATE」，并发下会出现审核与收货互相覆盖。
+      const r = await tx.query(
+        `SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
+        [id]
+      );
+      const row0 = r.rows[0];
+      if (!row0) throw Object.assign(new Error('未找到该采购单'), { status: 404 });
+      if (row0.status === 'received') throw Object.assign(new Error('已收货的采购单不能再审核'), { status: 400 });
+      if (row0.status === 'cancelled') throw Object.assign(new Error('已作废的采购单不能再审核'), { status: 400 });
+      if (row0.auditStatus === status) return ok(row0, '该采购单已是此审核状态，无需重复操作');
+      // 与销售价格审核同口径：非 owner 不能审核自己创建的单据
+      if (ctx.admin.role !== 'owner' && row0.createdBy && String(row0.createdBy) === String(ctx.admin._id)) {
+        throw Object.assign(new Error('不能审核自己创建的采购单，请由其他审核人处理'), { status: 403 });
+      }
+      await tx.query(
+        `UPDATE "purchases" SET "auditStatus" = $2::varchar, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4,
+           "status" = CASE WHEN $2::text = 'rejected' THEN 'cancelled' ELSE "status" END,
+           "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false`,
+        [id, status, ctx.admin._id, body.note || null]
+      );
+      const row = (await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1`, [id])).rows[0];
+      return ok(row, status === 'approved' ? '审核通过，待收货入库' : '已驳回，单据作废');
+    });
+  } catch (err: any) {
+    return fail(err.message || '审核失败', err.status || 500);
   }
-  await execute(
-    `UPDATE "purchases" SET "auditStatus" = $2::varchar, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4,
-       "status" = CASE WHEN $2::text = 'rejected' THEN 'cancelled' ELSE "status" END,
-       "updated" = now()
-     WHERE "_id" = $1 AND "removed" = false`,
-    [id, status, ctx.admin._id, body.note || null]
-  );
-  const row = await queryOne(`SELECT * FROM "purchases" WHERE "_id" = $1`, [id]);
-  return ok(row, status === 'approved' ? '审核通过，待收货入库' : '已驳回，单据作废');
 }
 
 export async function receive(ctx: Ctx): Promise<NextResponse> {
@@ -191,7 +204,7 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
       for (const it of row.items || []) {
         const qty = Number(it.quantity) || 0;
         if (!it.product || qty <= 0) continue;
-        await tx.query(
+        const upd = await tx.query(
           `UPDATE "products" SET
              "costPrice" = CASE
                WHEN COALESCE("stock",0) > 0
@@ -200,9 +213,17 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
              END,
              "stock" = COALESCE("stock",0) + $2::numeric,
              "updated" = now()
-           WHERE "_id" = $1`,
+           WHERE "_id" = $1 AND "removed" = false`,
           [it.product, qty, Number(it.costPrice) || 0]
         );
+        // 历史实现不校验 rowCount：商品被软删或 ID 失效时仍继续写库存流水，
+        // 产生「有流水、无库存」的孤儿记录。这里直接让整单收货失败回滚。
+        if ((upd.rowCount ?? 0) === 0) {
+          throw Object.assign(
+            new Error(`商品不存在或已删除，无法入库：${it.product}`),
+            { status: 409 }
+          );
+        }
         await tx.query(
           `INSERT INTO "inventories"
            ("_id","removed","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")

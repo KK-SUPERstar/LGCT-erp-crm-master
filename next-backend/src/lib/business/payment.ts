@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server';
 import { queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
+import { toCents, centsToNumber, subCents } from '@/lib/db/money';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
@@ -14,7 +15,8 @@ import type { Ctx } from '@/lib/http/crudHandler';
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
-  const amount = round2(body.amount);
+  const amountCents = toCents(body.amount);
+  const amount = centsToNumber(amountCents);
   const { invoice: invoiceId, sale: saleId } = body;
 
   if (!amount || amount <= 0) return fail('收款金额必须大于 0');
@@ -46,9 +48,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         if ((s.receivableStatus || 'confirmed') !== 'confirmed') {
           throw Object.assign(new Error('该销售单应收尚未经财务确认，请先确认后再收款'), { status: 400 });
         }
-        const outstanding = round2(Number(s.totalAmount) - Number(s.paidAmount) - Number(s.returnDeducted || 0));
-        if (amount > outstanding + 0.005) {
-          throw Object.assign(new Error(`本单最多可收款 ${outstanding} 元`), { status: 400 });
+        // 整数分比较：不再用「+0.005 容差」这种浮点边界判断
+        const outstandingCents = subCents(
+          subCents(toCents(s.totalAmount), toCents(s.paidAmount)),
+          toCents(s.returnDeducted)
+        );
+        if (amountCents > outstandingCents) {
+          throw Object.assign(new Error(`本单最多可收款 ${centsToNumber(outstandingCents)} 元`), { status: 400 });
         }
 
         const paymentId = genId();
@@ -75,17 +81,18 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         }
 
         const s2 = (await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [saleId])).rows[0];
-        const paid = round2(Number(s2.paidAmount));
-        const payableBase = round2(Number(s2.totalAmount) - Number(s2.returnDeducted || 0));
-        const paymentStatus = paid >= payableBase - 0.005 ? 'paid' : paid > 0 ? 'partially' : 'unpaid';
+        const paidCents = toCents(s2.paidAmount);
+        const payableBaseCents = subCents(toCents(s2.totalAmount), toCents(s2.returnDeducted));
+        const paymentStatus = paidCents >= payableBaseCents ? 'paid' : paidCents > 0 ? 'partially' : 'unpaid';
         await tx.query(`UPDATE "sales" SET "paymentStatus" = $2 WHERE "_id" = $1`, [saleId, paymentStatus]);
 
         // 自动核销：收款即把「已收款」认领为「已核销」，上限 = min(应收, 已收款)。
         // 台账不再需要人工点「回款核销」，核销流水仍保留用于对账/审计。
-        const settledBefore = round2(Number(s2.settledAmount) || 0);
-        const autoSettled = round2(Math.min(Math.max(0, payableBase), Math.max(0, paid)));
-        if (autoSettled > settledBefore + 0.005) {
-          const status = autoSettled >= payableBase - 0.005 ? 'settled' : 'partial';
+        const settledBeforeCents = toCents(s2.settledAmount);
+        const autoSettledCents = Math.min(Math.max(0, payableBaseCents), Math.max(0, paidCents));
+        const autoSettled = centsToNumber(autoSettledCents);
+        if (autoSettledCents > settledBeforeCents) {
+          const status = autoSettledCents >= payableBaseCents ? 'settled' : 'partial';
           await tx.query(
             `UPDATE "sales" SET "settledAmount" = $2, "settlementStatus" = $3,
                "settledBy" = $4, "settledAt" = now(), "settledNote" = $5, "updated" = now()
@@ -96,7 +103,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
             `INSERT INTO "receivablesettlements"
              ("_id","removed","createdBy","sale","amount","note","date","updated","created")
              VALUES ($1,false,$2,$3,$4,$5,now(),now(),now())`,
-            [genId(), ctx.admin._id, saleId, round2(autoSettled - settledBefore), `收款自动核销 #${number}`]
+            [genId(), ctx.admin._id, saleId, centsToNumber(autoSettledCents - settledBeforeCents), `收款自动核销 #${number}`]
           );
         }
 

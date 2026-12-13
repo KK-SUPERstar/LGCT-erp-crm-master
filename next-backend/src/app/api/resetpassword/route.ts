@@ -1,27 +1,19 @@
-import { NextResponse } from 'next/server';
-import bcrypt from 'bcryptjs';
-import { queryOne, execute } from '@/lib/db/pool';
-import { genId } from '@/lib/db/num';
-import { fail, ok } from '@/lib/http/response';
+import { fail } from '@/lib/http/response';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: Request) {
-  const body = await req.json().catch(() => ({}));
-  const { email, token, password } = body;
-  if (!email || !password) return fail('请输入邮箱和新密码', 409);
-
-  const admin = await queryOne<any>(
-    `SELECT * FROM "admins" WHERE "email" = $1 AND "removed" = false LIMIT 1`,
-    [email]
-  );
-  if (!admin) return fail('No account with this email has been registered.', 404);
-
-  const salt = genId().slice(0, 9);
-  const passwordHash = bcrypt.hashSync(salt + String(password));
-  await execute(
-    `UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "loggedSessions" = '[]'::jsonb WHERE "user" = $1`,
-    [admin._id, passwordHash, salt]
-  );
-  return ok(true, '密码已重置，请重新登录');
+/**
+ * 自助重置密码端点已停用（HTTP 410）。
+ *
+ * 历史实现从 body 解构了 token 却从未校验，且端点不要求登录：
+ *   POST /api/resetpassword { email: "owner@x.com", password: "123456" }
+ * 即可完成任意账号接管。由于本部署未配置邮件服务（forgetpassword 为占位实现，
+ * 不生成也不投递 resetToken），该端点没有可用的令牌分发链路，故直接停用而不是
+ * 保留一个"看似有校验"的壳。
+ *
+ * 替代路径：owner 通过「员工管理 → 重置密码」为员工重置；owner 自身密码由本人
+ * 在「个人资料 → 修改密码」中修改。
+ */
+export async function POST() {
+  return fail('该端点已停用，请联系管理员重置密码', 410);
 }

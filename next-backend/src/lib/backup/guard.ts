@@ -7,9 +7,8 @@
 import jwt from 'jsonwebtoken';
 import type { NextResponse } from 'next/server';
 import { authenticate, type Admin } from '@/lib/auth';
+import { jwtSecret } from '@/lib/auth/secret';
 import { forbidden, unauthorized } from '@/lib/http/response';
-
-const SECRET = () => process.env.JWT_SECRET || 'JWT_SECRET';
 
 /** 允许操作数据库备份的角色 */
 export const BACKUP_ADMIN_ROLES = ['owner', 'admin'];
@@ -19,7 +18,7 @@ export function isBackupAdmin(admin: Admin | null): boolean {
 }
 
 export function signVerifyToken(adminId: string): string {
-  return jwt.sign({ id: adminId, purpose: 'backup' }, SECRET(), { expiresIn: '10m' });
+  return jwt.sign({ id: adminId, purpose: 'backup' }, jwtSecret(), { expiresIn: '10m' });
 }
 
 type GuardResult = { admin: Admin; error: null } | { admin: null; error: NextResponse };
@@ -35,7 +34,7 @@ export async function requireBackupAdmin(req: Request): Promise<GuardResult> {
     return { admin: null, error: forbidden('请先输入管理员密码完成二次验证') };
   }
   try {
-    const payload: any = jwt.verify(token, SECRET());
+    const payload: any = jwt.verify(token, jwtSecret());
     if (payload?.purpose !== 'backup' || String(payload?.id) !== String(admin._id)) {
       throw new Error('mismatch');
     }

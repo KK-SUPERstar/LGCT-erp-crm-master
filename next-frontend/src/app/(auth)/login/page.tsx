@@ -174,7 +174,7 @@ export default function LoginPage() {
             </div>
             <label className="flex items-center gap-2 text-cn-sm text-ink-2">
               <input type="checkbox" {...register('remember')} className="h-4 w-4" />
-              记住我（一年内免登录）
+              记住我（14 天内免登录）
             </label>
             <Button
               type="submit"

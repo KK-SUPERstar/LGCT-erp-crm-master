@@ -12,8 +12,7 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { queryOne } from '@/lib/db/pool';
-
-const JWT_SECRET = () => process.env.JWT_SECRET || 'JWT_SECRET';
+import { jwtSecret } from './secret';
 
 export interface ServerAdminIdentity {
   id: string;
@@ -24,7 +23,7 @@ export interface ServerAdminIdentity {
 }
 
 function sign(identity: Omit<ServerAdminIdentity, 'via'>, via: 'db' | 'env') {
-  return jwt.sign({ ...identity, scope: 'server-admin', via }, JWT_SECRET(), {
+  return jwt.sign({ ...identity, scope: 'server-admin', via }, jwtSecret(), {
     expiresIn: '2h',
   });
 }
@@ -110,7 +109,7 @@ export function requireServerAdmin(req: Request): ServerAdminIdentity | null {
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!token) return null;
   try {
-    const payload: any = jwt.verify(token, JWT_SECRET());
+    const payload: any = jwt.verify(token, jwtSecret());
     if (payload?.scope !== 'server-admin') return null;
     return {
       id: String(payload.id || ''),

@@ -42,10 +42,12 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // 明文 HTTP 开关：内网部署（http://192.168.x.x:8888）默认允许；
-        // 上线到公网时用 `flutter build apk --release -Pcleartext=false` 强制全站 HTTPS。
+        // 明文 HTTP 开关：默认关闭（安全默认）。
+        // 内网部署（http://192.168.x.x:8888）需显式开启：
+        //   flutter build apk --release -Pcleartext=true
+        // 公网上线务必保持 false，强制全站 HTTPS。
         manifestPlaceholders["usesCleartext"] =
-            (project.findProperty("cleartext") as String?) ?: "true"
+            (project.findProperty("cleartext") as String?) ?: "false"
     }
 
     signingConfigs {

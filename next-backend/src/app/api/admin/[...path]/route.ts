@@ -190,12 +190,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
   }
 
   // 密码更新（管理员改他人，旧端点）
+  // 历史实现漏了 owner 校验：任意登录账号（含仓库员）都能重置 owner 密码实现垂直提权。
   if (path[0] === 'password-update') {
+    if (!requireOwner(admin)) return fail('仅管理员可重置密码', 403);
     const id = path[1];
+    if (!id) return fail('缺少员工 ID');
     const body = await json(req);
+    if (!body.password || !String(body.password).trim()) return fail('请输入新密码');
+    const target = await queryOne(`SELECT * FROM "admins" WHERE "_id" = $1 AND "removed" = false`, [id]);
+    if (!target) return notFound('员工不存在');
+    // owner 是唯一超管，禁止经此端点重置（含 owner 自己），避免管理员被锁死
+    if (target.role === 'owner') return fail('不能重置管理员账号的密码');
     const salt = uniqueId();
     const passwordHash = bcrypt.hashSync(salt + String(body.password));
-    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3 WHERE "user" = $1`, [id, passwordHash, salt]);
+    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "removed" = false WHERE "user" = $1`, [id, passwordHash, salt]);
     return ok(null, '密码已更新');
   }
 

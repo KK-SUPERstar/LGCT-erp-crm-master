@@ -23,11 +23,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       if (type === 'in') {
         await tx.query(`UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now() WHERE "_id" = $1`, [product, qty]);
       } else if (type === 'out') {
-        const available = round2((Number(cur.rows[0].stock) || 0) - (Number(cur.rows[0].reserved) || 0));
+        // 可用库存统一口径：只认 stock（reserved 列已停用，见 bulkCreate 注释）
+        const available = round2(Number(cur.rows[0].stock) || 0);
         if (available < qty) throw Object.assign(new Error(`可用库存不足，当前可用 ${available}`), { status: 202 });
         const r = await tx.query(
           `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-           WHERE "_id" = $1 AND COALESCE("stock",0) - COALESCE("reserved",0) >= $2`,
+           WHERE "_id" = $1 AND COALESCE("stock",0) >= $2`,
           [product, qty]
         );
         if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`库存不足，当前库存为 ${cur.rows[0].stock || 0}`), { status: 202 });
@@ -99,8 +100,12 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
           }
           await tx.query(`UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now() WHERE "_id" = $1`, [product._id, qty]);
         } else {
-          const available = (Number(product.stock) || 0) - (Number(product.reserved) || 0);
-          if (available < qty) throw Object.assign(new Error(`可用库存不足，可用 ${available}，需要 ${qty}`), { status: 202 });
+          // 可用库存统一口径：只认 stock。
+  // 历史实现按 stock - reserved 判定，但 reserved 全仓只读不写（无预占/释放逻辑），
+  // 于是销售出库按 stock 判定、手工出库按 stock-reserved 判定，形成两套口径。
+  // 这里统一为 stock；reserved 列保留但已停用，待确认需要预占能力时再落地写入方。
+  const available = Number(product.stock) || 0;
+  if (available < qty) throw Object.assign(new Error(`可用库存不足，可用 ${available}，需要 ${qty}`), { status: 202 });
           await tx.query(`UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now() WHERE "_id" = $1`, [product._id, qty]);
         }
 
@@ -118,5 +123,21 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
     }
   }
 
-  return ok({ successCount: created.length, failCount: failures.length, autoCreatedProducts, failures }, `批量${type === 'in' ? '入库' : '出库'}成功 ${created.length} 条，失败 ${failures.length} 条`);
+  // 逐行独立事务 → 部分成功是常态，必须在响应里显式标记，
+  // 否则前端拿到 200 会当成整单成功（历史问题：一半失败但界面提示「成功」）
+  const partial = failures.length > 0;
+  const label = type === 'in' ? '入库' : '出库';
+  return ok(
+    {
+      successCount: created.length,
+      failCount: failures.length,
+      autoCreatedProducts,
+      failures,
+      partial,
+    },
+    partial
+      ? `批量${label}部分成功：成功 ${created.length} 条，失败 ${failures.length} 条`
+      : `批量${label}成功 ${created.length} 条`,
+    partial ? { partial: true } : {}
+  );
 }

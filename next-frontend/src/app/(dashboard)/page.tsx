@@ -24,71 +24,15 @@ import {
 import { Download } from 'lucide-react';
 import { exportCsv } from '@/lib/export-csv';
 
-interface FinanceAnalytics {
-  balance: { assets: { cash: number; inventory: number; receivable: number; total: number }; liabilities: { payable: number } };
-  profit: { salesRevenue: number; salesCost: number; grossProfit: number; netProfit: number };
-}
-
-interface SaleAnalytics {
-  count: number;
-  revenue: number;
-  cost: number;
-  grossProfit: number;
-  sales: any[];
-}
-
-interface ApprovalRow {
-  id: string;
-  kind: string;
-  label: string;
-  stage: string;
-  number: string;
-  party: string;
-  amount: number;
-  submittedBy: string;
-  submittedAt: string;
-}
-
-const RANGES = [
-  { key: 7, label: '近 7 天' },
-  { key: 30, label: '近 30 天' },
-  { key: 90, label: '近 90 天' },
-];
-
-const STATUS_LABEL: Record<string, string> = {
-  draft: '草稿',
-  pending: '待审核',
-  approved: '已审核',
-  confirmed: '已确认',
-  shipped: '已发货',
-  completed: '已完成',
-  cancelled: '已取消',
-  rejected: '已驳回',
-};
-
-const STATUS_TONE: Record<string, 'ok' | 'warn' | 'bad' | 'neutral'> = {
-  draft: 'neutral',
-  pending: 'warn',
-  approved: 'ok',
-  confirmed: 'ok',
-  shipped: 'ok',
-  completed: 'ok',
-  cancelled: 'bad',
-  rejected: 'bad',
-};
+import { RANGES, STATUS_LABEL, STATUS_TONE } from '@/components/dashboard/dashboard-constants';
+import { useDashboardData } from '@/components/dashboard/use-dashboard-data';
+import type { ApprovalRow } from '@/components/dashboard/dashboard-types';
 
 export default function DashboardPage() {
   const router = useRouter();
   const [range, setRange] = useState(30);
-  const [finance, setFinance] = useState<FinanceAnalytics | null>(null);
-  const [sales, setSales] = useState<SaleAnalytics | null>(null);
-  const [approvals, setApprovals] = useState<ApprovalRow[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
-  const [deliveries, setDeliveries] = useState<any[]>([]);
-  const [alerts, setAlerts] = useState<any[]>([]);
-  const [receivables, setReceivables] = useState<any[]>([]);
-  const [recent, setRecent] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { finance, sales, approvals, setApprovals, pendingCount, setPendingCount, deliveries, setDeliveries, alerts, receivables, recent, loading, reload } =
+    useDashboardData(range);
   const [approvalSel, setApprovalSel] = useState<string[]>([]);
   const [deliverySel, setDeliverySel] = useState<string[]>([]);
   const [overdueSel, setOverdueSel] = useState<string[]>([]);
@@ -100,42 +44,11 @@ export default function DashboardPage() {
   const [deliverTargets, setDeliverTargets] = useState<any[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
+  // 切换时间范围时清空勾选（数据由 useDashboardData 重新拉取）
   useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    (async () => {
-      const from = dayjs().subtract(range, 'day').format('YYYY-MM-DD');
-      const [fin, saleRes, approvalRes, deliveryRes, alertRes, receiveRes, recentRes] = await Promise.all([
-        get<FinanceAnalytics>('finance/analytics').catch(() => null),
-        get<SaleAnalytics>('sale/analytics', { from }).catch(() => null),
-        http.get('approval/list', { params: { tab: 'todo' } }).catch(() => null),
-        get<any[]>('sale/deliveryList').catch(() => []),
-        get<any[]>('product/stockAlert').catch(() => []),
-        get<any[]>('sale/receivables').catch(() => []),
-        get<any[]>('sale/list', { items: 8 }).catch(() => []),
-      ]);
-      if (!alive) return;
-      setFinance(fin);
-      setSales(saleRes);
-      setApprovals((approvalRes?.data?.result || []) as ApprovalRow[]);
-      setPendingCount(Number(approvalRes?.data?.summary?.pending || 0));
-      setDeliveries(deliveryRes || []);
-      setAlerts(alertRes || []);
-      setReceivables(receiveRes || []);
-      setRecent(recentRes || []);
-      setApprovalSel([]);
-      setDeliverySel([]);
-      setOverdueSel([]);
-      setLoading(false);
-    })().catch((e) => {
-      if (alive) {
-        toast.error(e?.message || '加载失败');
-        setLoading(false);
-      }
-    });
-    return () => {
-      alive = false;
-    };
+    setApprovalSel([]);
+    setDeliverySel([]);
+    setOverdueSel([]);
   }, [range]);
 
   const uncollected = useMemo(

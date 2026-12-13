@@ -1,0 +1,121 @@
+name: CI
+
+# 审计发现：仓库此前没有任何构建/测试流水线（.github/workflows 只有
+# CODEOWNERS / codesee / repo-stats），导致「能否构建、能否发布」全靠人肉。
+# 这里补齐最小可用流水线：类型检查 + 构建 + 单测。
+#
+# 说明：flutter analyze 暂设为 continue-on-error，待存量告警清零后改为强制。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (typecheck + build)
+    runs-on: ubuntu-latest
+    env:
+      # instrumentation 启动期会校验密钥强度，构建/单测需给出合规测试值
+      JWT_SECRET: ci_test_secret_ci_test_secret_ci_test_0123456789
+    defaults:
+      run:
+        working-directory: next-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: next-backend/package-lock.json
+      - run: npm ci
+      - name: 契约类型一致性（openapi.json → 三端类型）
+        run: node scripts/gen-types.js --check
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  frontend:
+    name: Frontend (typecheck + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: next-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: next-frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  flutter:
+    name: Flutter (test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - name: Analyze (advisory)
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  api-tests:
+    name: API 测试 (pytest + hypothesis)
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci_test_secret_ci_test_secret_ci_test_0123456789
+      ERP_DATABASE: postgresql://postgres:postgres@127.0.0.1:5432/erp_test
+      ERP_BASE_URL: http://127.0.0.1:8890
+      ERP_EMAIL: ci_owner@local.test
+      ERP_PASSWORD: ci_password_123456
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: erp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: next-backend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装 Python 测试依赖
+        run: pip install -r tests/requirements.txt
+      - name: 初始化数据库
+        working-directory: next-backend
+        run: |
+          npm ci
+          npm run db:migrate
+      - name: 启动后端
+        working-directory: next-backend
+        run: |
+          npm run build
+          nohup npm run start > /tmp/backend.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8890/ && break
+            sleep 2
+          done
+      - name: 运行测试（排除限流与 E2E）
+        run: pytest -m "not ratelimit and not e2e" --hypothesis-max-examples=10

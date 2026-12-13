@@ -9,7 +9,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticate } from '@/lib/auth';
 import { requireEntityWrite, requireEntityRead, requireModule } from '@/lib/auth/guard';
 import { actionPermissionFor, can, canAction } from '@/lib/permissions';
-import { unauthorized, notFound, serverError, forbidden } from '@/lib/http/response';
+import { unauthorized, notFound, serverError, forbidden, fail } from '@/lib/http/response';
+import { csrfGuard } from '@/lib/http/csrf';
 import { ENTITIES } from '@/lib/entities';
 import {
   handleList,
@@ -175,13 +176,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     return await dispatch(ctx);
   } catch (err: any) {
     console.error(`[api] GET /${entity}/${action}`, err);
-    return serverError(err?.message || '服务器内部错误');
+    // 4xx 业务异常保留可读文案；5xx 一律脱敏，避免把表名/连接串片段回给前端
+    const status = Number(err?.status) || 500;
+    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
   }
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const [entity, action = 'create', id] = path;
+
+  const csrf = csrfGuard(req);
+  if (csrf) return csrf;
 
   const admin = await authenticate(req);
   if (!admin) return unauthorized();
@@ -202,7 +208,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
     return await dispatch(ctx);
   } catch (err: any) {
     console.error(`[api] POST /${entity}/${action}`, err);
-    return serverError(err?.message || '服务器内部错误');
+    const status = Number(err?.status) || 500;
+    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
   }
 }
 
@@ -211,6 +218,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
   const [entity, action = 'update', ...rest] = path;
   const id = rest[0];
   const subPath = rest[1]; // 如 receivable/123/settle 里的 'settle'
+
+  const csrf = csrfGuard(req);
+  if (csrf) return csrf;
 
   const admin = await authenticate(req);
   if (!admin) return unauthorized();
@@ -229,13 +239,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
     return await dispatch(ctx);
   } catch (err: any) {
     console.error(`[api] PATCH /${entity}/${action}`, err);
-    return serverError(err?.message || '服务器内部错误');
+    const status = Number(err?.status) || 500;
+    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
   }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const [entity, action = 'delete', id] = path;
+
+  const csrf = csrfGuard(req);
+  if (csrf) return csrf;
 
   const admin = await authenticate(req);
   if (!admin) return unauthorized();
@@ -254,6 +268,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ p
     return await dispatch(ctx);
   } catch (err: any) {
     console.error(`[api] DELETE /${entity}/${action}`, err);
-    return serverError(err?.message || '服务器内部错误');
+    const status = Number(err?.status) || 500;
+    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
   }
 }
