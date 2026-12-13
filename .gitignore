@@ -38,3 +38,7 @@ e2e/blob-report/
 # 秦丝逆向知识库（本地留存，不进仓库）
 re-qinsi-erp/
 re-qinsi-erp-*.zip
+
+# 例外：Windows 安装包需要随仓库分发，不忽略
+!native-desktop/dist/
+!native-desktop/dist/IDURAR-ERP-Native-Setup-*.exe
