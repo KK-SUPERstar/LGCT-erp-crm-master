@@ -151,7 +151,7 @@ class Sale {
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
     id: j["_id"] as String?,
     number: j["number"] as String?,
-    client: j["client"] as EntityRef?,
+    client: j["client"] == null ? null : EntityRef.fromJson(j["client"] as Map<String, dynamic>),
     date: j["date"] as String?,
     items: (j["items"] as List?)?.map((e) => SaleItem.fromJson(e as Map<String, dynamic>)).toList(),
     totalAmount: (j["totalAmount"] as num?),
@@ -203,7 +203,7 @@ class Me {
   final String? email;
   final String? role;
   final List<String>? permissions;
-  final List<ModuleName>? modules;
+  final List<String>? modules;
 
   const Me({
     this.id,
@@ -219,8 +219,8 @@ class Me {
     name: j["name"] as String?,
     email: j["email"] as String?,
     role: j["role"] as String?,
-    permissions: (j["permissions"] as List?)?.map((e) => String.fromJson(e as Map<String, dynamic>)).toList(),
-    modules: (j["modules"] as List?)?.map((e) => ModuleName.fromJson(e as Map<String, dynamic>)).toList(),
+    permissions: (j["permissions"] as List?)?.map((e) => e as String).toList(),
+    modules: (j["modules"] as List?)?.map((e) => e as String).toList(),
   );
 }
 
@@ -230,7 +230,7 @@ class LoginResult {
   final String? email;
   final String? role;
   final String? token;
-  final List<ModuleName>? modules;
+  final List<String>? modules;
   final num? maxAge;
 
   const LoginResult({
@@ -249,7 +249,7 @@ class LoginResult {
     email: j["email"] as String?,
     role: j["role"] as String?,
     token: j["token"] as String?,
-    modules: (j["modules"] as List?)?.map((e) => ModuleName.fromJson(e as Map<String, dynamic>)).toList(),
+    modules: (j["modules"] as List?)?.map((e) => e as String).toList(),
     maxAge: (j["maxAge"] as num?),
   );
 }
@@ -311,7 +311,7 @@ class ErrorResponse {
 
   factory ErrorResponse.fromJson(Map<String, dynamic> j) => ErrorResponse(
     success: j["success"] as String?,
-    result: j["result"],
+    result: j["result"] as Map<String, dynamic>?,
     message: j["message"] as String?,
     jwtExpired: (j["jwtExpired"] as bool?),
   );

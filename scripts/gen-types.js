@@ -105,25 +105,72 @@ function genTs(spec) {
 
 /* ---------------- Dart ---------------- */
 
-function dartType(schema) {
+function dartBaseType(schema, schemas) {
   if (!schema) return 'dynamic';
-  if (schema.$ref) return `${refName(schema.$ref)}?`;
-  if (Array.isArray(schema.enum)) return 'String?';
-  if (schema.type === 'array') {
-    const inner = dartType(schema.items).replace(/\?$/, '');
-    return `List<${inner}>?`;
+  if (schema.$ref) {
+    const name = refName(schema.$ref);
+    const target = (schemas || {})[name];
+    // 枚举 / 标量组件在 Dart 侧压平成原生类型，不生成包装类
+    if (target && !target.properties) {
+      if (Array.isArray(target.enum) || target.type === 'string') return 'String';
+      if (target.type === 'integer' || target.type === 'number') return 'num';
+      if (target.type === 'boolean') return 'bool';
+    }
+    return name;
   }
+  if (Array.isArray(schema.enum)) return 'String';
+  if (schema.type === 'array') return `List<${dartBaseType(schema.items, schemas)}>`;
   switch (schema.type) {
     case 'string':
+      return 'String';
     case 'integer':
     case 'number':
-      return schema.type === 'string' ? 'String?' : 'num?';
+      return 'num';
     case 'boolean':
-      return 'bool?';
+      return 'bool';
     case 'object':
-      return 'Map<String, dynamic>?';
+      return 'Map<String, dynamic>';
     default:
       return 'dynamic';
+  }
+}
+
+function dartType(schema, schemas) {
+  const base = dartBaseType(schema, schemas);
+  return `${base}?`;
+}
+
+function dartFromJsonExpr(key, schema, schemas) {
+  const base = dartBaseType(schema, schemas);
+  const raw = `j[${JSON.stringify(key)}]`;
+  if (base.startsWith('List<')) {
+    const inner = base.slice(5, -1);
+    switch (inner) {
+      case 'String':
+        return `(${raw} as List?)?.map((e) => e as String).toList()`;
+      case 'num':
+        return `(${raw} as List?)?.map((e) => e as num).toList()`;
+      case 'bool':
+        return `(${raw} as List?)?.map((e) => e as bool).toList()`;
+      case 'dynamic':
+        return `(${raw} as List?)`;
+      default:
+        return `(${raw} as List?)?.map((e) => ${inner}.fromJson(e as Map<String, dynamic>)).toList()`;
+    }
+  }
+  switch (base) {
+    case 'String':
+      return `${raw} as String?`;
+    case 'num':
+      return `(${raw} as num?)`;
+    case 'bool':
+      return `(${raw} as bool?)`;
+    case 'Map<String, dynamic>':
+      return `${raw} as Map<String, dynamic>?`;
+    case 'dynamic':
+      return raw;
+    default:
+      return `${raw} == null ? null : ${base}.fromJson(${raw} as Map<String, dynamic>)`;
   }
 }
 
@@ -154,7 +201,7 @@ function genDart(spec) {
 
     out.push(`class ${name} {`);
     for (const [key, prop] of props) {
-      out.push(`  final ${dartType(prop)} ${dartKeyName(key)};`);
+      out.push(`  final ${dartType(prop, schemas)} ${dartKeyName(key)};`);
     }
     out.push('');
     out.push(`  const ${name}({`);
@@ -166,25 +213,7 @@ function genDart(spec) {
     out.push(`  factory ${name}.fromJson(Map<String, dynamic> j) => ${name}(`);
     for (const [key, prop] of props) {
       const field = dartKeyName(key);
-      const t = dartType(prop);
-      let expr;
-      if (t.startsWith('List<')) {
-        const inner = t.slice(5, t.indexOf('>'));
-        expr = `(j[${JSON.stringify(key)}] as List?)?.map((e) => ${inner}.fromJson(e as Map<String, dynamic>)).toList()`;
-      } else if (t.endsWith('?') && !t.startsWith('Map') && !t.startsWith('List')) {
-        const base = t.slice(0, -1);
-        expr =
-          base === 'String'
-            ? `j[${JSON.stringify(key)}] as String?`
-            : base === 'num'
-              ? `(j[${JSON.stringify(key)}] as num?)`
-              : base === 'bool'
-                ? `(j[${JSON.stringify(key)}] as bool?)`
-                : `j[${JSON.stringify(key)}] as ${base}?`;
-      } else {
-        expr = `j[${JSON.stringify(key)}]`;
-      }
-      out.push(`    ${field}: ${expr},`);
+      out.push(`    ${field}: ${dartFromJsonExpr(key, prop, schemas)},`);
     }
     out.push('  );');
     out.push('}');

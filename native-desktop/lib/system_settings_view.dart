@@ -2685,5 +2685,3 @@ class _LocalConfigNote extends StatelessWidget {
     );
   }
 }
-
-}
