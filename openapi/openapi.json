@@ -1,0 +1,546 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "LGCT ERP/CRM API",
+    "version": "5.0.0",
+    "description": "前后端唯一契约来源。修改后端实体/动作后运行 `node scripts/gen-types.js` 重新生成三端类型，并在 CI 中校验一致性。"
+  },
+  "servers": [
+    { "url": "http://127.0.0.1:8890", "description": "本地后端" }
+  ],
+  "tags": [
+    { "name": "auth" },
+    { "name": "crud" },
+    { "name": "sale" },
+    { "name": "purchase" },
+    { "name": "inventory" },
+    { "name": "payment" }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "tags": ["auth"],
+        "summary": "健康检查",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "服务正常",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["name", "version", "status", "time"],
+                  "properties": {
+                    "name": { "type": "string" },
+                    "version": { "type": "string" },
+                    "status": { "type": "string" },
+                    "time": { "type": "string", "format": "date-time" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/login": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "登录（成功后下发 HttpOnly Cookie）",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "password": { "type": "string" },
+                  "remember": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LoginResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "429": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/logout": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "登出（清除会话与 Cookie）",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/admin/me": {
+      "get": {
+        "tags": ["auth"],
+        "summary": "当前登录账号与权限快照",
+        "responses": {
+          "200": {
+            "description": "账号信息",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MeResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/{entity}/{action}": {
+      "parameters": [
+        {
+          "name": "entity",
+          "in": "path",
+          "required": true,
+          "schema": { "$ref": "#/components/schemas/EntityName" }
+        },
+        {
+          "name": "action",
+          "in": "path",
+          "required": true,
+          "schema": { "$ref": "#/components/schemas/CrudAction" }
+        }
+      ],
+      "get": {
+        "tags": ["crud"],
+        "summary": "通用读操作（list/listAll/read/search/filter/summary）",
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "items", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000 } },
+          { "name": "q", "in": "query", "schema": { "type": "string" } },
+          { "name": "sortBy", "in": "query", "schema": { "type": "string" } },
+          { "name": "sortValue", "in": "query", "schema": { "type": "string", "enum": ["1", "-1"] } }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/ListResponse" },
+          "401": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      },
+      "post": {
+        "tags": ["crud"],
+        "summary": "通用写操作（create/bulkCreate/mail/convert/audit/review/receive/priceAudit/finance/delivery/settle/receipt/save/adjust）",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "403": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      },
+      "patch": {
+        "tags": ["crud"],
+        "summary": "通用更新（update 或子路径动作）",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      },
+      "delete": {
+        "tags": ["crud"],
+        "summary": "软删除",
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/sale/create": {
+      "post": {
+        "tags": ["sale"],
+        "summary": "创建销售单（扣库存 + 生成应收）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["client", "items"],
+                "properties": {
+                  "client": { "type": "string" },
+                  "date": { "type": "string", "format": "date-time" },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/components/schemas/SaleItemInput" }
+                  },
+                  "note": { "type": "string" },
+                  "autoReceivableConfirm": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/sale/delivery/{id}": {
+      "patch": {
+        "tags": ["sale"],
+        "summary": "出库确认",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "404": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/purchase/receive/{id}": {
+      "post": {
+        "tags": ["purchase"],
+        "summary": "采购收货入库（移动加权平均成本）",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" },
+          "409": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    },
+    "/api/inventory/bulkCreate": {
+      "post": {
+        "tags": ["inventory"],
+        "summary": "批量入库/出库（逐行事务，可能部分成功）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["type", "items"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["in", "out"] },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/components/schemas/InventoryItemInput" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "批量结果（partial=true 表示部分失败）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BulkResultResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payment/create": {
+      "post": {
+        "tags": ["payment"],
+        "summary": "收款（挂销售单或发票，原子防超收）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount": { "type": "number" },
+                  "sale": { "type": "string" },
+                  "invoice": { "type": "string" },
+                  "client": { "type": "string" },
+                  "paymentMode": { "type": "string" },
+                  "date": { "type": "string", "format": "date-time" },
+                  "ref": { "type": "string" },
+                  "description": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/OkResponse" },
+          "400": { "$ref": "#/components/responses/ErrorResponse" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" },
+      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "erp_token" }
+    },
+    "schemas": {
+      "EntityName": {
+        "type": "string",
+        "enum": [
+          "client", "supplier", "supplierprice", "paymentmode", "taxes", "pricechange",
+          "expense", "otherincome", "product", "inventory", "invoice", "payment",
+          "paymentout", "quote", "purchase", "purchasereturn", "sale", "salesreturn",
+          "opportunity", "opportunitynote"
+        ]
+      },
+      "CrudAction": {
+        "type": "string",
+        "enum": [
+          "list", "listAll", "read", "create", "update", "delete", "search", "filter",
+          "summary", "bulkCreate", "mail", "convert", "audit", "review", "receive",
+          "priceAudit", "submitPrice", "finance", "delivery", "settle", "receipt", "save", "adjust"
+        ]
+      },
+      "ModuleName": {
+        "type": "string",
+        "enum": ["dashboard", "customer", "invoice", "sale", "finance", "product", "inventory", "purchase", "settings", "staff"]
+      },
+      "Pagination": {
+        "type": "object",
+        "required": ["page", "count", "size"],
+        "properties": {
+          "page": { "type": "integer" },
+          "count": { "type": "integer" },
+          "size": { "type": "integer" }
+        }
+      },
+      "EntityRef": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "name": { "type": "string" },
+          "number": { "type": "string" }
+        }
+      },
+      "SaleItemInput": {
+        "type": "object",
+        "required": ["quantity", "price"],
+        "properties": {
+          "product": { "type": "string" },
+          "barcode": { "type": "string" },
+          "quantity": { "type": "number" },
+          "price": { "type": "number" }
+        }
+      },
+      "SaleItem": {
+        "type": "object",
+        "properties": {
+          "product": { "type": "string" },
+          "barcode": { "type": "string" },
+          "name": { "type": "string" },
+          "quantity": { "type": "number" },
+          "price": { "type": "number" },
+          "costPrice": { "type": "number" },
+          "amount": { "type": "number" }
+        }
+      },
+      "InventoryItemInput": {
+        "type": "object",
+        "required": ["barcode", "quantity"],
+        "properties": {
+          "barcode": { "type": "string" },
+          "quantity": { "type": "number" },
+          "name": { "type": "string" },
+          "costPrice": { "type": "number" },
+          "retailPrice": { "type": "number" }
+        }
+      },
+      "Sale": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "number": { "type": "string" },
+          "client": { "$ref": "#/components/schemas/EntityRef" },
+          "date": { "type": "string", "format": "date-time" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/SaleItem" } },
+          "totalAmount": { "type": "number" },
+          "totalCost": { "type": "number" },
+          "grossProfit": { "type": "number" },
+          "paidAmount": { "type": "number" },
+          "settledAmount": { "type": "number" },
+          "paymentStatus": { "type": "string", "enum": ["unpaid", "partially", "paid"] },
+          "settlementStatus": { "type": "string", "enum": ["open", "partial", "settled"] },
+          "receivableStatus": { "type": "string", "enum": ["pending", "confirmed", "rejected"] },
+          "deliveryStatus": { "type": "string", "enum": ["pending", "confirmed"] },
+          "status": { "type": "string", "enum": ["confirmed", "cancelled"] }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "name": { "type": "string" },
+          "barcode": { "type": "string" },
+          "stock": { "type": "number" },
+          "costPrice": { "type": "number" },
+          "retailPrice": { "type": "number" },
+          "image": { "type": "string" }
+        }
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "name": { "type": "string" },
+          "email": { "type": "string" },
+          "role": { "type": "string" },
+          "permissions": { "type": "array", "items": { "type": "string" } },
+          "modules": { "type": "array", "items": { "$ref": "#/components/schemas/ModuleName" } }
+        }
+      },
+      "LoginResult": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "name": { "type": "string" },
+          "email": { "type": "string" },
+          "role": { "type": "string" },
+          "token": { "type": "string", "description": "桌面端/移动端使用；Web 端由 HttpOnly Cookie 承载" },
+          "modules": { "type": "array", "items": { "$ref": "#/components/schemas/ModuleName" } },
+          "maxAge": { "type": "integer", "nullable": true }
+        }
+      },
+      "BulkFailure": {
+        "type": "object",
+        "properties": {
+          "row": { "type": "integer" },
+          "barcode": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      },
+      "BulkResult": {
+        "type": "object",
+        "properties": {
+          "successCount": { "type": "integer" },
+          "failCount": { "type": "integer" },
+          "autoCreatedProducts": { "type": "integer" },
+          "partial": { "type": "boolean" },
+          "failures": { "type": "array", "items": { "$ref": "#/components/schemas/BulkFailure" } }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["success", "message"],
+        "properties": {
+          "success": { "type": "boolean", "enum": [false] },
+          "result": { "type": "object", "nullable": true },
+          "message": { "type": "string" },
+          "jwtExpired": { "type": "boolean" }
+        }
+      }
+    },
+    "responses": {
+      "OkResponse": {
+        "description": "成功",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["success", "result", "message"],
+              "properties": {
+                "success": { "type": "boolean", "enum": [true] },
+                "result": { "type": "object" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "ListResponse": {
+        "description": "列表",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": { "type": "boolean" },
+                "result": { "type": "array", "items": { "type": "object" } },
+                "message": { "type": "string" },
+                "pagination": { "$ref": "#/components/schemas/Pagination" }
+              }
+            }
+          }
+        }
+      },
+      "LoginResponse": {
+        "description": "登录结果",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": { "type": "boolean" },
+                "result": { "$ref": "#/components/schemas/LoginResult" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "MeResponse": {
+        "description": "账号信息",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": { "type": "boolean" },
+                "result": { "$ref": "#/components/schemas/Me" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "BulkResultResponse": {
+        "description": "批量结果",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "success": { "type": "boolean" },
+                "result": { "$ref": "#/components/schemas/BulkResult" },
+                "message": { "type": "string" },
+                "partial": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "description": "错误",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    { "bearerAuth": [] },
+    { "cookieAuth": [] }
+  ]
+}

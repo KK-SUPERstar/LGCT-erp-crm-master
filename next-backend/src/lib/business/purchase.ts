@@ -1,0 +1,381 @@
+/**
+ * 采购业务逻辑（原生 pg + 事务）。
+ *
+ * 流程（2026-11-19 调整）：创建(pending/待审) → 审核(approved) → 收货(入库+应付生效)。
+ * 入库、移动加权平均成本、应付出账统一在 receive 阶段完成，避免「创建即入库」跳过审核控制点。
+ *
+ * 修复旧版缺陷：回滚时同步回滚成本价，移动加权平均在单条 UPDATE 内原子完成。
+ */
+import { NextResponse } from 'next/server';
+import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
+import { allocateNumber } from '@/lib/db/counter';
+import { genId, round2, round4 } from '@/lib/db/num';
+import { ok, fail, notFound } from '@/lib/http/response';
+import { json, pageParams, qs } from '@/lib/http/req';
+import type { Ctx } from '@/lib/http/crudHandler';
+
+interface Item {
+  product?: string;
+  barcode?: string;
+  quantity: number;
+  costPrice: number;
+}
+
+export async function create(ctx: Ctx): Promise<NextResponse> {
+  const body = await json(ctx.req);
+  const { supplier, items, date, note } = body;
+  if (!supplier) return fail('请选择供货商');
+  if (!items || !Array.isArray(items) || items.length === 0) return fail('采购明细不能为空');
+
+  const prepared: any[] = [];
+  const failures: { row: number; barcode: string; reason: string }[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i] || ({} as Item);
+    const quantity = round4(Number(it.quantity));
+    const costPrice = Number(it.costPrice);
+    if (!quantity || quantity <= 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '数量无效' }); continue; }
+    if (Number.isNaN(costPrice) || costPrice < 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '进价无效' }); continue; }
+
+    let product: any = null;
+    if (it.product) product = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [it.product]);
+    if (!product && it.barcode) product = await queryOne(`SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false LIMIT 1`, [it.barcode]);
+    if (!product) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '未找到商品' }); continue; }
+
+    prepared.push({ productId: product._id, barcode: product.barcode || '', name: product.name, quantity, costPrice, amount: round2(quantity * costPrice) });
+  }
+
+  if (failures.length) {
+    return fail(failures.map((f) => `第${f.row}行 ${f.barcode || ''} ${f.reason}`).join('；'), 400, { failures });
+  }
+
+  const totalAmount = round2(prepared.reduce((s, p) => s + p.amount, 0));
+
+  try {
+    return await withTransaction(async (tx) => {
+      const last = await tx.query(`SELECT "number" FROM "purchases" ORDER BY "number" DESC NULLS LAST LIMIT 1`);
+      const number = await allocateNumber('purchase', Number(last.rows[0]?.number) || 0);
+
+      // 创建只落单据，不动库存：入库推迟到「收货」环节，保证审核是真实控制点
+      for (const p of prepared) {
+        const cur = await tx.query(`SELECT "costPrice" FROM "products" WHERE "_id" = $1`, [p.productId]);
+        if (!cur.rows.length) throw Object.assign(new Error(`商品「${p.name}」不存在或已删除`), { status: 400 });
+        p._oldCost = Number(cur.rows[0].costPrice) || 0;
+      }
+
+      const purchaseId = genId();
+      const itemsJson = prepared.map((p) => ({
+        product: p.productId, barcode: p.barcode, name: p.name, quantity: p.quantity, costPrice: p.costPrice, amount: p.amount,
+      }));
+      await tx.query(
+        `INSERT INTO "purchases"
+         ("_id","removed","number","createdBy","supplier","date","items","totalAmount","paidAmount","returnedAmount","payments","payableStatus","status","auditStatus","note","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6::jsonb,$7,0,0,'[]'::jsonb,'open','pending','pending',$8,now(),now())`,
+        [purchaseId, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, note?.trim() || null]
+      );
+
+      const created = await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1`, [purchaseId]);
+      return ok(created.rows[0], `采购单创建成功，合计 ${totalAmount}，待审核通过后收货入库`);
+    });
+  } catch (err: any) {
+    return fail(err.message || '创建采购入库单失败', err.status || 500);
+  }
+}
+
+export async function remove(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  try {
+    return await withTransaction(async (tx) => {
+      const purchase = await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [id]);
+      const row = purchase.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该采购单'), { status: 404 });
+      if (Number(row.paidAmount) > 0) {
+        throw Object.assign(new Error(`该采购单已付款 ${row.paidAmount} 元，不能删除。请先冲销付款后再作废。`), { status: 400 });
+      }
+      await tx.query(`UPDATE "purchases" SET "removed" = true, "status" = 'cancelled', "updated" = now() WHERE "_id" = $1 AND "removed" = false`, [id]);
+
+      // 只有「已收货」的单据才动过库存，未收货（待审/待收货）直接作废即可
+      const received = row.status === 'received';
+      if (received) {
+        const flows = await tx.query(`SELECT * FROM "inventories" WHERE "removed" = false AND "sourceType" = 'purchase' AND "sourceId" = $1`, [id]);
+        if (flows.rows.length) {
+          for (const f of flows.rows) {
+            // 同步回滚库存与移动加权成本：新成本 =（原库存成本 − 本次入库成本）/（原库存 − 本次数量）
+            const fqty = Number(f.quantity) || 0;
+            const fcost = Number(f.unitCost) || 0;
+            const upd = await tx.query(
+              `UPDATE "products" SET
+                 "costPrice" = CASE
+                   WHEN COALESCE("stock",0) - $2 > 0
+                     THEN GREATEST(0, (COALESCE("stock",0)*COALESCE("costPrice",0) - $2*$3) / (COALESCE("stock",0) - $2))
+                   ELSE "costPrice"
+                 END,
+                 "stock" = COALESCE("stock",0) - $2,
+                 "updated" = now()
+               WHERE "_id" = $1 AND COALESCE("stock",0) >= $2`,
+              [f.product, fqty, fcost]
+            );
+            if ((upd.rowCount ?? 0) === 0) {
+              throw Object.assign(new Error('商品库存不足，无法回滚该采购单入库，请先处理相关出库/退货'), { status: 400 });
+            }
+          }
+          await tx.query(`UPDATE "inventories" SET "removed" = true WHERE "sourceType" = 'purchase' AND "sourceId" = $1`, [id]);
+        } else {
+          for (const it of row.items || []) {
+            const pid = typeof it.product === 'object' && it.product ? String(it.product._id || '') : String(it.product || '');
+            if (!pid) continue;
+            const qty = Number(it.quantity) || 0;
+            const cost = Number(it.costPrice) || 0;
+            const upd = await tx.query(
+              `UPDATE "products" SET
+                 "costPrice" = CASE
+                   WHEN COALESCE("stock",0) - $2 > 0
+                     THEN GREATEST(0, (COALESCE("stock",0)*COALESCE("costPrice",0) - $2*$3) / (COALESCE("stock",0) - $2))
+                   ELSE "costPrice"
+                 END,
+                 "stock" = COALESCE("stock",0) - $2,
+                 "updated" = now()
+               WHERE "_id" = $1 AND COALESCE("stock",0) >= $2`,
+              [pid, qty, cost]
+            );
+            if ((upd.rowCount ?? 0) === 0) {
+              throw Object.assign(new Error('商品库存不足，无法回滚该采购单入库，请先处理相关出库/退货'), { status: 400 });
+            }
+          }
+        }
+      }
+      return ok(null, received ? '采购单已删除，库存已回滚' : '采购单已作废（未入库，无库存变动）');
+    });
+  } catch (err: any) {
+    return fail(err.message || '删除失败', err.status || 500);
+  }
+}
+
+export async function audit(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const body = await json(ctx.req);
+  const status = body.status === 'rejected' ? 'rejected' : 'approved';
+  try {
+    return await withTransaction(async (tx) => {
+      // 行锁 + 事务：审核状态与收货/作废属同一状态机，必须原子。
+      // 历史实现是「事务外 SELECT 校验 → 裸 UPDATE」，并发下会出现审核与收货互相覆盖。
+      const r = await tx.query(
+        `SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
+        [id]
+      );
+      const row0 = r.rows[0];
+      if (!row0) throw Object.assign(new Error('未找到该采购单'), { status: 404 });
+      if (row0.status === 'received') throw Object.assign(new Error('已收货的采购单不能再审核'), { status: 400 });
+      if (row0.status === 'cancelled') throw Object.assign(new Error('已作废的采购单不能再审核'), { status: 400 });
+      if (row0.auditStatus === status) return ok(row0, '该采购单已是此审核状态，无需重复操作');
+      // 与销售价格审核同口径：非 owner 不能审核自己创建的单据
+      if (ctx.admin.role !== 'owner' && row0.createdBy && String(row0.createdBy) === String(ctx.admin._id)) {
+        throw Object.assign(new Error('不能审核自己创建的采购单，请由其他审核人处理'), { status: 403 });
+      }
+      await tx.query(
+        `UPDATE "purchases" SET "auditStatus" = $2::varchar, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4,
+           "status" = CASE WHEN $2::text = 'rejected' THEN 'cancelled' ELSE "status" END,
+           "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false`,
+        [id, status, ctx.admin._id, body.note || null]
+      );
+      const row = (await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1`, [id])).rows[0];
+      return ok(row, status === 'approved' ? '审核通过，待收货入库' : '已驳回，单据作废');
+    });
+  } catch (err: any) {
+    return fail(err.message || '审核失败', err.status || 500);
+  }
+}
+
+export async function receive(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  try {
+    return await withTransaction(async (tx) => {
+      const r = await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [id]);
+      const row = r.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该采购单'), { status: 404 });
+      if (row.status === 'received') return ok(row, '该采购单已收货，无需重复操作');
+      if (row.status === 'cancelled') throw Object.assign(new Error('已作废的采购单不能收货'), { status: 400 });
+      if ((row.auditStatus || 'pending') !== 'approved') {
+        throw Object.assign(new Error('采购单尚未审核通过，不能收货入库'), { status: 400 });
+      }
+
+      // 收货：原子入库 + 移动加权平均成本
+      for (const it of row.items || []) {
+        const qty = Number(it.quantity) || 0;
+        if (!it.product || qty <= 0) continue;
+        const upd = await tx.query(
+          `UPDATE "products" SET
+             "costPrice" = CASE
+               WHEN COALESCE("stock",0) > 0
+                 THEN (COALESCE("stock",0)*COALESCE("costPrice",0) + $2::numeric*$3::numeric) / (COALESCE("stock",0) + $2::numeric)
+               ELSE $3::numeric
+             END,
+             "stock" = COALESCE("stock",0) + $2::numeric,
+             "updated" = now()
+           WHERE "_id" = $1 AND "removed" = false`,
+          [it.product, qty, Number(it.costPrice) || 0]
+        );
+        // 历史实现不校验 rowCount：商品被软删或 ID 失效时仍继续写库存流水，
+        // 产生「有流水、无库存」的孤儿记录。这里直接让整单收货失败回滚。
+        if ((upd.rowCount ?? 0) === 0) {
+          throw Object.assign(
+            new Error(`商品不存在或已删除，无法入库：${it.product}`),
+            { status: 409 }
+          );
+        }
+        await tx.query(
+          `INSERT INTO "inventories"
+           ("_id","removed","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,'in',$4,'purchase',$5,$6,$7,$8,$9,now(),now())`,
+          [genId(), ctx.admin._id, it.product, qty, id, row.number, Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `采购入库单:${id}`]
+        );
+      }
+
+      await tx.query(
+        `UPDATE "purchases" SET "status" = 'received', "receivedBy" = $2, "receivedAt" = now(),
+           "receiveNote" = $3, "payableStatus" = 'open', "updated" = now()
+         WHERE "_id" = $1`,
+        [id, ctx.admin._id, ctx.req.nextUrl.searchParams.get('note') || null]
+      );
+      const updated = await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1`, [id]);
+      return ok(updated.rows[0], '已确认收货，库存已入库、应付已生成');
+    });
+  } catch (err: any) {
+    return fail(err.message || '收货失败', err.status || 500);
+  }
+}
+
+export async function payables(ctx: Ctx): Promise<NextResponse> {
+  const rows = await query(
+    `SELECT p.*, s."name" AS "supplierName"
+     FROM "purchases" p
+     LEFT JOIN "suppliers" s ON s."_id" = p."supplier"
+     WHERE p."removed" = false AND p."status" = 'received'
+       AND COALESCE(p."totalAmount",0) - COALESCE(p."returnedAmount",0) - COALESCE(p."paidAmount",0) > 0.005
+     ORDER BY p."date" DESC`
+  );
+  return ok(rows);
+}
+
+export async function replenish(ctx: Ctx): Promise<NextResponse> {
+  const days = Math.max(1, Math.min(365, Number(qs(ctx.req).days) || 30));
+  const rows = await query(
+    `SELECT p.*, s."name" AS "supplierName",
+            COALESCE((
+              SELECT SUM((it->>'quantity')::numeric)
+              FROM "sales" sa, jsonb_array_elements(COALESCE(sa."items",'[]'::jsonb)) it
+              WHERE sa."removed" = false AND sa."status" <> 'cancelled'
+                AND sa."date" >= (now() - ($1::text || ' days')::interval)
+                AND (CASE WHEN jsonb_typeof(it->'product') = 'object'
+                          THEN it->'product'->>'_id' ELSE it->>'product' END) = p."_id"::text
+            ), 0)::numeric AS "soldLastDays"
+     FROM "products" p
+     LEFT JOIN "suppliers" s ON s."_id" = p."supplier"
+     WHERE p."removed" = false
+       AND COALESCE(p."minStock",0) > 0
+       AND COALESCE(p."stock",0) <= COALESCE(p."minStock",0)
+     ORDER BY (COALESCE(p."minStock",0) - COALESCE(p."stock",0)) DESC, COALESCE(p."stock",0) ASC`,
+    [String(days)]
+  );
+  return ok(rows, 'ok', { summary: { days } });
+}
+
+/**
+ * 供应商往来余额：应付（已收货未付）、预付（无单据零散付款）、应退（付超部分）。
+ * 只做聚合读取，不改任何单据状态。
+ */
+export async function ledger(): Promise<NextResponse> {
+  const rows = await query(
+    `SELECT s."_id" AS "supplierId", s."name" AS "supplierName",
+            COALESCE((
+              SELECT SUM(p."totalAmount" - p."returnedAmount" - p."paidAmount")
+              FROM "purchases" p
+              WHERE p."supplier" = s."_id" AND p."removed" = false AND p."status" = 'received'
+                AND p."totalAmount" - p."returnedAmount" - p."paidAmount" > 0.005
+            ), 0)::numeric AS "payable",
+            COALESCE((
+              SELECT SUM(p."paidAmount" - GREATEST(p."totalAmount" - p."returnedAmount", 0))
+              FROM "purchases" p
+              WHERE p."supplier" = s."_id" AND p."removed" = false AND p."status" = 'received'
+                AND p."paidAmount" > GREATEST(p."totalAmount" - p."returnedAmount", 0) + 0.005
+            ), 0)::numeric AS "refundDue",
+            COALESCE((
+              SELECT SUM(po."amount") FROM "paymentouts" po
+              WHERE po."supplier" = s."_id" AND po."removed" = false AND po."purchase" IS NULL
+            ), 0)::numeric AS "advance"
+     FROM "suppliers" s
+     WHERE s."removed" = false
+     ORDER BY s."name"`
+  );
+  const items = (rows as any[]).map((r) => {
+    const payable = round2(Number(r.payable));
+    const advance = round2(Number(r.advance));
+    const refundDue = round2(Number(r.refundDue));
+    return {
+      supplierId: r.supplierId,
+      supplierName: r.supplierName,
+      payable,
+      advance,
+      refundDue,
+      // 供应商往来净额：正数=我方应付，负数=我方多付（预付/应退）
+      net: round2(payable - advance - refundDue),
+    };
+  });
+  return ok(items);
+}
+
+export async function analytics(ctx: Ctx): Promise<NextResponse> {
+  const rows = await query(
+    `SELECT p."totalAmount", p."date", p."status", p."auditStatus", p."paidAmount", p."returnedAmount",
+            p."_id", p."number", p."supplier", s."name" AS "supplierName"
+     FROM "purchases" p
+     LEFT JOIN "suppliers" s ON s."_id" = p."supplier"
+     WHERE p."removed" = false AND p."status" <> 'cancelled'
+     ORDER BY p."date" DESC`
+  );
+  const total = round2(rows.reduce((s, r) => s + Number(r.totalAmount), 0));
+  const received = rows.filter((r) => r.status === 'received');
+  const receivedTotal = round2(received.reduce((s, r) => s + Number(r.totalAmount), 0));
+  return ok({
+    count: rows.length,
+    total,
+    receivedCount: received.length,
+    receivedTotal,
+    /** 明细列表：前端表格与供应商占比都读这个字段 */
+    purchases: rows,
+  });
+}
+
+export async function detail(ctx: Ctx): Promise<NextResponse> {
+  const params = qs(ctx.req);
+  const supplier = params.supplier;
+  const values: any[] = [];
+  let where = `p."removed" = false AND p."status" <> 'cancelled'`;
+  if (supplier) {
+    values.push(supplier);
+    where += ` AND p."supplier" = $${values.length}`;
+  }
+  const rows = await query(
+    `SELECT p."_id" AS "purchaseId", p."number", p."date", p."status", p."supplier",
+            CASE WHEN jsonb_typeof(it->'product') = 'object' THEN it->'product'->>'_id' ELSE it->>'product' END AS "productId",
+            COALESCE(pr."name", it->>'name', it->'product'->>'name') AS "productName",
+            (it->>'quantity')::numeric AS "quantity",
+            (it->>'costPrice')::numeric AS "costPrice",
+            (it->>'amount')::numeric AS "amount",
+            COALESCE(pr."barcode", it->>'barcode', it->'product'->>'barcode') AS "barcode"
+     FROM "purchases" p
+     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(p."items",'[]'::jsonb)) it
+     LEFT JOIN "products" pr ON pr."_id" = CASE WHEN jsonb_typeof(it->'product') = 'object' THEN it->'product'->>'_id' ELSE it->>'product' END AND pr."removed" = false
+     WHERE ${where}
+     ORDER BY p."date" DESC, p."number" DESC`,
+    values
+  );
+  const flat = (rows as any[]).map((r) => ({
+    ...r,
+    product: { _id: r.productId, name: r.productName },
+    purchase: { _id: r.purchaseId, number: r.number },
+    amount: r.amount ?? round2(Number(r.quantity || 0) * Number(r.costPrice || 0)),
+  }));
+  return ok(flat);
+}

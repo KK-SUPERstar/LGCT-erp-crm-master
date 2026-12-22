@@ -1,0 +1,28 @@
+{
+  "name": "idurar-erp-next-backend",
+  "version": "5.0.0",
+  "private": true,
+  "description": "IDURAR ERP/CRM 后端 —— Next.js App Router + 原生 pg（替代原 Express + 自研 mongoose-pg 适配层）",
+  "scripts": {
+    "dev": "next dev -p 8890",
+    "build": "next build",
+    "start": "next start -p 8890",
+    "db:migrate": "node db/migrate.js",
+    "db:migrate:dry": "node db/migrate.js --dry-run"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "joi": "^17.13.3",
+    "jsonwebtoken": "^9.0.2",
+    "next": "^16.4.5",
+    "pg": "^8.13.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^18.3.18",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,21 @@
+# LGCT ERP / CRM
+
+> IDURAR 派生的 ERP/CRM 工程；当前为 Next.js API + PostgreSQL、Next.js Web、Flutter 客户端及 Electron 壳，不是上游 MongoDB 版本。
+
+## 入口
+- [项目总览](README.md)
+- [安装部署](INSTALLATION-INSTRUCTIONS.md)
+- [后端](next-backend/README.md)
+- [API 合约](openapi/openapi.json)
+- [前端](next-frontend/README.md)
+- [原生桌面](native-desktop/README.md)
+- [移动端](erp_mobile/README.md)
+- [多租户边界](docs/多租户改造说明.md)
+- [业务规则及用例](业务规则-用例覆盖对照表.md)
+- [来源和维护](MAINTAINERS.md)
+
+## Agent 工作约束
+- 以当前源码、package.json、迁移和测试为准，历史报告可能与现状不同。
+- API 默认 8890；Web 默认 3000；DATABASE 使用 PostgreSQL；JWT_SECRET 至少 32 字符。
+- 不读取或传播密钥；写入业务数据和迁移前使用隔离库、备份、检查权限。
+- 区分源码实现、历史验收与当前实测；不得将待验证功能当作已完成。

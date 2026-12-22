@@ -1,0 +1,44 @@
+# 本地环境与凭据：绝不提交
+**/.env
+**/.env.*
+!**/.env.example
+session-owner-backup*.json
+
+# 本地会话、日志与临时文件
+*.log
+nul
+
+# 构建产物与依赖
+**/node_modules/
+**/.next/
+**/build/
+**/dist/
+**/.dart_tool/
+**/*.tsbuildinfo
+
+# 本地发布包与解压目录
+*.zip
+*.apk
+*.exe
+*.msi
+desktop/release/
+idurar_erp_native-Windows-*/
+
+# 测试产物与缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+e2e/test-results/
+e2e/playwright-report/
+e2e/blob-report/
+
+# 本机代码索引工具配置（CodeGraphContext）
+.cgcignore
+
+# 秦丝逆向知识库（本地留存，不进仓库）
+re-qinsi-erp/
+re-qinsi-erp-*.zip
+
+# 例外：Windows 安装包需要随仓库分发，不忽略
+!native-desktop/dist/
+!native-desktop/dist/IDURAR-ERP-Native-Setup-*.exe
