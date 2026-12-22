@@ -2,6 +2,20 @@
 
 面向商品、采购、销售、库存、应收应付和经营管理的 ERP/CRM 系统。本仓库源自 [IDURAR ERP CRM](https://github.com/idurar/idurar-erp-crm)，但已经重写前后端技术栈并扩展业务流程。当前部署不使用原版 MongoDB / Express / Ant Design 架构。
 
+## 在线演示
+
+[打开 ERP / CRM 演示站](https://37kx1kqu5vbhf2lvp17.traesite.cn/login)
+
+### 界面截图
+
+| 登录页 | 新建销售订单 |
+| --- | --- |
+| ![ERP 登录页](docs/demo/login.jpg) | ![新建销售订单](docs/demo/sales-order.jpg) |
+
+| 新增采购单 | 库存盘点与批量导入 |
+| --- | --- |
+| ![新增采购单](docs/demo/purchase-order.jpg) | ![库存盘点与批量导入](docs/demo/inventory-count.jpg) |
+
 ## 系统组成
 
 | 模块 | 实现 | 入口 |
