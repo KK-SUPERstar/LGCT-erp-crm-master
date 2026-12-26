@@ -71,7 +71,7 @@ export function parsePostgresUrl(url: string | undefined | null): DbEndpoint | n
     return {
       host: u.hostname || '127.0.0.1',
       port: Number(u.port) || 5432,
-      database: (u.pathname || '/idurar_erp').replace(/^\//, '') || 'idurar_erp',
+      database: (u.pathname || '/lgct_erp').replace(/^\//, '') || 'lgct_erp',
       user: decodeURIComponent(u.username || 'postgres'),
       password: decodeURIComponent(u.password || ''),
       ssl: /[?&]sslmode=(require|prefer|verify-ca|verify-full)/i.test(raw),
@@ -89,7 +89,7 @@ function fallbackEndpoint(): DbEndpoint {
   return {
     host: '127.0.0.1',
     port: 5432,
-    database: 'idurar_erp',
+    database: 'lgct_erp',
     user: 'postgres',
     password: 'postgres',
     ssl: false,

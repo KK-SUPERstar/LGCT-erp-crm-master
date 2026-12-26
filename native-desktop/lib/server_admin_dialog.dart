@@ -624,7 +624,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
                       child: _field(
                         '数据库名',
                         _database,
-                        'idurar_erp',
+                        'lgct_erp',
                         icon: Icons.storage_outlined,
                       ),
                     ),

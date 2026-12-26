@@ -1,10 +1,10 @@
 {
-  "name": "idurar-erp-windows",
+  "name": "lgct-erp-windows",
   "version": "1.0.0",
   "private": true,
-  "description": "IDURAR ERP Windows desktop client",
+  "description": "LGCT ERP Windows desktop client",
   "main": "main.js",
-  "author": "IDURAR ERP",
+  "author": "LGCT ERP",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -12,9 +12,9 @@
     "dist": "electron-builder --win nsis"
   },
   "build": {
-    "appId": "com.idurar.erp.windows",
-    "productName": "IDURAR ERP",
-    "copyright": "Copyright © 2026 IDURAR ERP",
+    "appId": "com.lgct.erp.windows",
+    "productName": "LGCT ERP",
+    "copyright": "Copyright © 2026 LGCT ERP",
     "asar": true,
     "directories": {
       "output": "release",
@@ -25,7 +25,7 @@
       "offline.html",
       "package.json"
     ],
-    "artifactName": "IDURAR-ERP-Setup-${version}.${ext}",
+    "artifactName": "LGCT-ERP-Setup-${version}.${ext}",
     "win": {
       "target": [
         {
@@ -44,8 +44,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "IDURAR ERP",
-      "uninstallDisplayName": "IDURAR ERP",
+      "shortcutName": "LGCT ERP",
+      "uninstallDisplayName": "LGCT ERP",
       "deleteAppDataOnUninstall": false,
       "runAfterFinish": true
     }

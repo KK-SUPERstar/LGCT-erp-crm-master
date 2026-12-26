@@ -12,7 +12,7 @@ import { jwtSecret } from '@/lib/auth/secret';
 
 const PREFIX = 'enc:v1:';
 const ALGO = 'aes-256-gcm';
-const SALT = 'idurar-backup-config';
+const SALT = 'lgct-backup-config';
 const MIN_LENGTH = 32;
 
 let cachedKey: Buffer | null = null;

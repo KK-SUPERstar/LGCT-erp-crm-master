@@ -1,6 +1,6 @@
-# IDURAR ERP Native Desktop (Flutter)
+# LGCT ERP Native Desktop (Flutter)
 
-这是 IDURAR ERP 的 Windows 原生桌面客户端，使用 Flutter Desktop 重写，不包含 Electron / WebView 浏览器壳。
+这是 LGCT ERP 的 Windows 原生桌面客户端，使用 Flutter Desktop 重写，不包含 Electron / WebView 浏览器壳。
 
 ## 当前功能
 
@@ -77,22 +77,22 @@
   - 后端按实体模块强制校验读取与写入：`finance/analytics` 需要财务模块，`sale/receivables` 与 `purchase/payables` 需要财务权限；商品列表对销售模块开放只读
   - 修改后端权限代码后必须 `npm run build` 再 `npm start`；只重启会继续使用旧的生产构建
 - 单实例运行：重复启动会唤回已有窗口
-- Windows 安装包：Inno Setup，按用户安装到 `%LOCALAPPDATA%\Programs\IDURAR ERP Native`
+- Windows 安装包：Inno Setup，按用户安装到 `%LOCALAPPDATA%\Programs\LGCT ERP Native`
 
 ## 技术栈
 
 - Flutter 3.50.1 / Dart 3.14
 - 依赖仅 `http`、`intl`
 - 后端：现有 Next.js API（默认 `http://127.0.0.1:8890`）
-- 会话文件：`%APPDATA%\IDURAR ERP Native\session.json`
-- 本机设置文件：`%APPDATA%\IDURAR ERP Native\settings.json`（仅外部系统对接偏好，不含密钥）
+- 会话文件：`%APPDATA%\LGCT ERP Native\session.json`
+- 本机设置文件：`%APPDATA%\LGCT ERP Native\settings.json`（仅外部系统对接偏好，不含密钥）
 
 ## 构建
 
 ```powershell
 $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn'
 $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn'
-Set-Location I:\idurar-erp-crm-master\native-desktop
+Set-Location I:\LGCT-erp-crm-master\native-desktop
 I:\flutter\bin\flutter.bat analyze
 I:\flutter\bin\flutter.bat build windows --release
 ```
@@ -100,20 +100,20 @@ I:\flutter\bin\flutter.bat build windows --release
 Release 输出：
 
 ```text
-native-desktop\build\windows\x64\runner\Release\idurar_erp_native.exe
+native-desktop\build\windows\x64\runner\Release\lgct_erp_native.exe
 ```
 
 ## 打包安装程序
 
 ```powershell
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' `
-  'I:\idurar-erp-crm-master\native-desktop\installer\idurar_erp_native.iss'
+  'I:\LGCT-erp-crm-master\native-desktop\installer\lgct_erp_native.iss'
 ```
 
 输出：
 
 ```text
-native-desktop\dist\IDURAR-ERP-Native-Setup-1.0.0.exe
+native-desktop\dist\LGCT-ERP-Native-Setup-1.0.0.exe
 ```
 
 ## 运行前提
@@ -161,7 +161,7 @@ windows/runner/
   main.cpp             窗口标题、尺寸、单实例
   win32_window.cpp     最小窗口尺寸
 installer/
-  idurar_erp_native.iss
+  lgct_erp_native.iss
 ```
 
 ## 尚未实现

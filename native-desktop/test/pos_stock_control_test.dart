@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:idurar_erp_native/api_client.dart';
-import 'package:idurar_erp_native/app_controller.dart';
-import 'package:idurar_erp_native/sales_pos_view.dart';
-import 'package:idurar_erp_native/theme.dart';
+import 'package:lgct_erp_native/api_client.dart';
+import 'package:lgct_erp_native/app_controller.dart';
+import 'package:lgct_erp_native/sales_pos_view.dart';
+import 'package:lgct_erp_native/theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeApi extends ApiClient {

@@ -3,7 +3,7 @@ import 'dart:io';
 
 /// 仅客户端本地保存的对接偏好。
 ///
-/// 与登录会话分开存放在 `%APPDATA%\\IDURAR ERP Native\\settings.json`，
+/// 与登录会话分开存放在 `%APPDATA%\\LGCT ERP Native\\settings.json`，
 /// 不包含任何密钥；接口密钥由服务端环境变量维护。
 class IntegrationLocalConfig {
   final bool enabled;
@@ -38,7 +38,7 @@ class SettingsStore {
         : (home?.isNotEmpty == true
               ? '$home\\AppData\\Roaming'
               : Directory.current.path);
-    final dir = Directory('$root\\IDURAR ERP Native');
+    final dir = Directory('$root\\LGCT ERP Native');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return File('${dir.path}\\settings.json');
   }

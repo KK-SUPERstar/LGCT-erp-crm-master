@@ -1,4 +1,4 @@
-# IDURAR ERP Windows 客户端
+# LGCT ERP Windows 客户端
 
 第一阶段是 **Electron 桌面客户端**：复用现有 Next.js 页面，连接本机或局域网中已运行的 ERP 服务。安装包内暂不内置 PostgreSQL、前端和后端，后续一体化阶段再补齐。
 
@@ -21,7 +21,7 @@
 - PostgreSQL `5432`
 
 ```powershell
-cd I:\idurar-erp-crm-master\desktop
+cd I:\LGCT-erp-crm-master\desktop
 npm install
 npm start
 ```
@@ -36,7 +36,7 @@ npm start
 ## 构建安装包
 
 ```powershell
-cd I:\idurar-erp-crm-master\desktop
+cd I:\LGCT-erp-crm-master\desktop
 npm install
 $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
 $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
@@ -44,9 +44,9 @@ $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
 npm run dist
 ```
 
-产物：`desktop\release\IDURAR-ERP-Setup-1.0.0.exe`
+产物：`desktop\release\LGCT-ERP-Setup-1.0.0.exe`
 
-当前安装包约 116 MB，按当前用户安装到 `%LOCALAPPDATA%\Programs\IDURAR ERP`，不强制管理员权限。
+当前安装包约 116 MB，按当前用户安装到 `%LOCALAPPDATA%\Programs\LGCT ERP`，不强制管理员权限。
 
 安装包默认按当前用户安装，不强制管理员权限；卸载不会删除应用数据目录，重新安装后仍保留窗口设置。
 

@@ -91,7 +91,7 @@ class ImageCacheService {
     final localAppData = Platform.environment['LOCALAPPDATA']?.trim();
     if (localAppData != null && localAppData.isNotEmpty) {
       return Directory(
-        '$localAppData${Platform.pathSeparator}IDURAR ERP Native'
+        '$localAppData${Platform.pathSeparator}LGCT ERP Native'
         '${Platform.pathSeparator}image-cache'
         '${Platform.pathSeparator}$subdirectory',
       );
@@ -99,14 +99,14 @@ class ImageCacheService {
     final appData = Platform.environment['APPDATA']?.trim();
     if (appData != null && appData.isNotEmpty) {
       return Directory(
-        '$appData${Platform.pathSeparator}IDURAR ERP Native'
+        '$appData${Platform.pathSeparator}LGCT ERP Native'
         '${Platform.pathSeparator}image-cache'
         '${Platform.pathSeparator}$subdirectory',
       );
     }
     return Directory(
       '${Directory.systemTemp.path}${Platform.pathSeparator}'
-      'idurar_erp_image_cache${Platform.pathSeparator}$subdirectory',
+      'lgct_erp_image_cache${Platform.pathSeparator}$subdirectory',
     );
   }
 

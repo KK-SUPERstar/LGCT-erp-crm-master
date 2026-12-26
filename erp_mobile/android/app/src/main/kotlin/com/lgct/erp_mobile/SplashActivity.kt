@@ -1,4 +1,4 @@
-package com.idurar.erp_mobile
+package com.lgct.erp_mobile
 
 import android.app.Activity
 import android.content.Context

@@ -1,132 +1,72 @@
-## Getting started
+# 安装与部署说明
 
-#### Step 1: Clone the repository
+本仓库为 LGCT ERP 的主工程，生产部署由三部分组成：PostgreSQL、后端服务（`next-backend`）、前端站点（`next-frontend`）。桌面端与移动端作为客户端单独打包分发。
 
-```bash
-git clone https://github.com/idurar/idurar-erp-crm.git
-```
+## 1. 准备数据库
 
-```bash
-cd idurar-erp-crm
-```
+- PostgreSQL 16 及以上，创建业务库（默认库名 `lgct_erp`）
+- 备份/恢复演练步骤见 `docs/备份与恢复演练.md`
 
-#### Step 2: Create Your MongoDB Account and Database Cluster
-
-- Create your own MongoDB account by visiting the MongoDB website and signing up for a new account.
-
-- Create a new database or cluster by following the instructions provided in the MongoDB documentation. Remember to note down the "Connect to your application URI" for the database, as you will need it later. Also, make sure to change `<password>` with your own password
-
-- add your current IP address to the MongoDB database's IP whitelist to allow connections (this is needed whenever your ip changes)
-
-#### Step 3: Edit the Environment File
-
-- Check a file named .env in the /backend directory.
-
-  This file will store environment variables for the project to run.
-
-#### Step 4: Update MongoDB URI
-
-In the .env file, find the line that reads:
-
-`DATABASE="your-mongodb-uri"`
-
-Replace "your-mongodb-uri" with the actual URI of your MongoDB database.
-
-#### Step 5: Install Backend Dependencies
-
-In your terminal, navigate to the /backend directory
+## 2. 配置后端
 
 ```bash
-cd backend
-```
-
-the urn the following command to install the backend dependencies:
-
-```bash
+cd next-backend
 npm install
 ```
 
-This command will install all the required packages specified in the package.json file.
+在 `next-backend/.env` 中至少配置：
 
-#### Step 6: Run Setup Script
+- `DATABASE`：PostgreSQL 连接串
+- `JWT_SECRET`：至少 32 字符的随机密钥（启动时会校验强度）
+- `NODE_ENV=production`
+- 若启用对象存储：`TOS_AK` / `TOS_SK` / `TOS_BUCKET` / `TOS_REGION` / `TOS_HOST`
 
-While still in the /backend directory of the project, execute the following command to run the setup script:
+执行迁移并构建：
 
 ```bash
-npm run setup
+npm run db:migrate
+npm run build
+npm run start        # 默认监听 8890
 ```
 
-This setup script may perform necessary database migrations or any other initialization tasks required for the project.
-
-#### Step 7: Run the Backend Server
-
-In the same terminal, run the following command to start the backend server:
+## 3. 配置前端
 
 ```bash
-npm run dev
-```
-
-This command will start the backend server, and it will listen for incoming requests.
-
-#### Step 8: Install Frontend Dependencies
-
-Open a new terminal window , and run the following command to install the frontend dependencies:
-
-```bash
-cd frontend
-```
-
-```bash
+cd next-frontend
 npm install
 ```
 
-#### Step 9: Run the Frontend Server
-
-After installing the frontend dependencies, run the following command in the same terminal to start the frontend server:
+在 `next-frontend/.env.local` 中配置 `NEXT_PUBLIC_BACKEND_URL` 指向后端地址，然后：
 
 ```bash
-npm run dev
+npm run build
+npm run start
 ```
 
-This command will start the frontend server, and you'll be able to access the website on localhost:3000 in your web browser.
-
-:exclamation: :warning:` If you encounter an OpenSSL error while running the frontend server, follow these additional steps:`
-
-Reason behind error: This is caused by the node.js V17 compatible issues with OpenSSL, see [this](https://github.com/nodejs/node/issues/40547) and [this](https://github.com/webpack/webpack/issues/14532) issue on GitHub.
-
-
-Try one of these and error will be solved
-
-- > upgrade to Node.js v20.
-
-- > Enable legacy OpenSSL provider
-
-Here is how you can enable legacy OpenSSL provider
-
-- On Unix-like (Linux, macOS, Git bash, etc.)
+## 4. 桌面端打包（Windows）
 
 ```bash
-export NODE_OPTIONS=--openssl-legacy-provider
+cd native-desktop
+flutter build windows --release
+
+# 用 Inno Setup 生成安装包
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+  "I:\LGCT-erp-crm-master\native-desktop\installer\lgct_erp_native.iss"
 ```
 
-- On Windows command prompt:
+产物输出到 `native-desktop/dist/LGCT-ERP-Native-Setup-<版本>.exe`，按当前用户安装到 `%LOCALAPPDATA%\Programs\LGCT ERP Native`，不要求管理员权限。
+
+## 5. 移动端打包（Android）
 
 ```bash
-set NODE_OPTIONS=--openssl-legacy-provider
+cd erp_mobile
+flutter build apk --release --split-per-abi
 ```
 
-- On PowerShell:
+签名配置放在 `android/key.properties` 与密钥库文件，均不入库。
 
-```bash
-$env:NODE_OPTIONS = "--openssl-legacy-provider"
-```
+## 6. 升级与回滚
 
-Here is [reference](https://github.com/webpack/webpack/issues/14532#issuecomment-947012063) about enabling legacy OpenSSL provider
-
-After trying above solutions, run below command
-
-```bash
-npm run dev
-```
-
-> If you still facing issue, then follow [this stackoverflow thread](https://stackoverflow.com/questions/69692842/error-message-error0308010cdigital-envelope-routinesunsupported). It has so many different types of opinions. You definitely have solution after going through the thread.
+- 升级前先备份数据库，并执行 `npm run db:migrate`
+- 回滚时按备份还原数据库，再切回上一版本代码与构建产物
+- 详细流程与校验点见 `docs/备份与恢复演练.md`

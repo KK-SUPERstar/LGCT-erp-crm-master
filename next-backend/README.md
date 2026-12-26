@@ -80,7 +80,7 @@ npm run dev             # 开发模式，监听 8888 端口
 npm run build && npm run start
 ```
 
-数据库连接串在 `.env`（复用旧 backend 的 PostgreSQL `idurar_erp` 库）。
+数据库连接串在 `.env`（复用旧 backend 的 PostgreSQL `lgct_erp` 库）。
 
 ## 数据兼容性
 

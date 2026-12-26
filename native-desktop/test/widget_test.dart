@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:idurar_erp_native/models.dart';
+import 'package:lgct_erp_native/models.dart';
 
 void main() {
   test('product parses stock and computes value', () {

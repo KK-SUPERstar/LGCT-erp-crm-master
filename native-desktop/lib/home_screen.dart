@@ -258,7 +258,7 @@ class _Sidebar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'IDURAR ERP',
+                      'LGCT ERP',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 13,

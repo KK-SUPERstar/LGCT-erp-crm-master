@@ -2,8 +2,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:idurar_erp_native/api_client.dart';
-import 'package:idurar_erp_native/image_cache_service.dart';
+import 'package:lgct_erp_native/api_client.dart';
+import 'package:lgct_erp_native/image_cache_service.dart';
 
 class _FakeApi extends ApiClient {
   _FakeApi(this.payload, {this.fail = false, this.delay = Duration.zero});
@@ -55,7 +55,7 @@ void main() {
   late Directory temp;
 
   setUp(() {
-    temp = Directory.systemTemp.createTempSync('idurar-image-cache-test-');
+    temp = Directory.systemTemp.createTempSync('lgct-image-cache-test-');
   });
 
   tearDown(() {

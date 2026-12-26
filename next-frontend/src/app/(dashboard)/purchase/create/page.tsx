@@ -19,7 +19,7 @@ interface Row {
   costPrice: number;
 }
 
-const DRAFT_KEY = 'idurar:purchase-create:draft';
+const DRAFT_KEY = 'lgct:purchase-create:draft';
 
 const emptyRow = (): Row => ({ key: Date.now() + Math.floor(Math.random() * 1000), quantity: 1, costPrice: 0 });
 

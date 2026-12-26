@@ -180,7 +180,7 @@ class _BrandPanel extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'IDURAR ERP',
+                          'LGCT ERP',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 15,
@@ -289,7 +289,7 @@ class _CompactBrand extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'IDURAR ERP',
+              'LGCT ERP',
               style: TextStyle(
                 color: AppColors.ink,
                 fontSize: 16,

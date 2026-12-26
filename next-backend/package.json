@@ -1,8 +1,8 @@
 {
-  "name": "idurar-erp-next-backend",
+  "name": "lgct-erp-next-backend",
   "version": "5.0.0",
   "private": true,
-  "description": "IDURAR ERP/CRM 后端 —— Next.js App Router + 原生 pg（替代原 Express + 自研 mongoose-pg 适配层）",
+  "description": "LGCT ERP/CRM 后端 —— Next.js App Router + 原生 pg（替代原 Express + 自研 mongoose-pg 适配层）",
   "scripts": {
     "dev": "next dev -p 8890",
     "build": "next build",

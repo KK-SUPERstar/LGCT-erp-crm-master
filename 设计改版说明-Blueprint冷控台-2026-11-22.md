@@ -78,7 +78,7 @@
 
 原暖纸账本设计已备份在：
 
-`I:\idurar-erp-crm-master\backup\design-warm-ledger-20261122\`
+`I:\lgct-erp-crm-master\backup\design-warm-ledger-20261122\`
 
 包含 `globals.css`、`kit/index.tsx`、`sidebar.tsx`、`header.tsx`、登录页 `page.tsx`、`primitives.tsx`、`data-table.tsx`。整体回滚时按原路径覆盖，再执行 `npm run build` 并重启 3000 端口即可。
 

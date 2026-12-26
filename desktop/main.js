@@ -103,7 +103,7 @@ function createWindow() {
   const state = readWindowState();
 
   mainWindow = new BrowserWindow({
-    title: 'IDURAR ERP',
+    title: 'LGCT ERP',
     width: state.width,
     height: state.height,
     minWidth: 1100,
@@ -197,7 +197,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
-    app.setAppUserModelId('com.idurar.erp.windows');
+    app.setAppUserModelId('com.lgct.erp.windows');
     Menu.setApplicationMenu(null);
     createWindow();
 

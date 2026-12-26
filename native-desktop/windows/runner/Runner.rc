@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "IDURAR ERP" "\0"
-            VALUE "FileDescription", "IDURAR ERP Native" "\0"
+            VALUE "CompanyName", "LGCT ERP" "\0"
+            VALUE "FileDescription", "LGCT ERP Native" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "idurar_erp_native" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 IDURAR ERP. All rights reserved." "\0"
-            VALUE "OriginalFilename", "idurar_erp_native.exe" "\0"
-            VALUE "ProductName", "IDURAR ERP Native" "\0"
+            VALUE "InternalName", "lgct_erp_native" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 LGCT ERP. All rights reserved." "\0"
+            VALUE "OriginalFilename", "lgct_erp_native.exe" "\0"
+            VALUE "ProductName", "LGCT ERP Native" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

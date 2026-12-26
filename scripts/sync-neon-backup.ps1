@@ -1,4 +1,4 @@
-﻿# IDURAR ERP 备份同步脚本
+﻿# LGCT ERP 备份同步脚本
 # 作用：把生产库（阿里云 Supabase）全量覆盖到备份库（Neon）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sync-neon-backup.ps1
 # 说明：先完整导出源库，再在目标库单个事务内 TRUNCATE + 导入，失败自动回滚，不会留下半套数据
@@ -20,7 +20,7 @@ function Write-Log([string]$Msg) {
   Add-Content -Path $LogFile -Value $line -Encoding UTF8
 }
 
-$work = Join-Path $env:TEMP ('idurar-backup-' + [guid]::NewGuid().ToString('N'))
+$work = Join-Path $env:TEMP ('lgct-backup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 
 try {

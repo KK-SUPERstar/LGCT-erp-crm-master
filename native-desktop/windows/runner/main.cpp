@@ -16,13 +16,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Keep one desktop instance per user. A second launch restores the running
   // window instead of opening another copy of the workspace.
   HANDLE single_instance_mutex =
-      ::CreateMutexW(nullptr, TRUE, L"Local\\IDURAR-ERP-Native-SingleInstance");
+      ::CreateMutexW(nullptr, TRUE, L"Local\\LGCT-ERP-Native-SingleInstance");
   if (single_instance_mutex == nullptr) {
     return EXIT_FAILURE;
   }
   if (::GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW",
-                                  L"IDURAR ERP Native");
+                                  L"LGCT ERP Native");
     if (existing != nullptr) {
       if (::IsIconic(existing)) {
         ::ShowWindow(existing, SW_RESTORE);
@@ -54,7 +54,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const int y = work_area.top + ((work_area.bottom - work_area.top) - kHeight) / 2;
   Win32Window::Point origin(x > 0 ? x : 0, y > 0 ? y : 0);
   Win32Window::Size size(kWidth, kHeight);
-  if (!window.Create(L"IDURAR ERP Native", origin, size)) {
+  if (!window.Create(L"LGCT ERP Native", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

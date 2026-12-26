@@ -15,7 +15,7 @@ class SessionStore {
         : (home?.isNotEmpty == true
               ? '$home\\AppData\\Roaming'
               : Directory.current.path);
-    final dir = Directory('$root\\IDURAR ERP Native');
+    final dir = Directory('$root\\LGCT ERP Native');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;
   }

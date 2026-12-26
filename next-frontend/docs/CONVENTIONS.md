@@ -1,7 +1,7 @@
 # 前端重写约定（供实现参考）
 
 ## 项目
-- 位置：`I:/idurar-erp-crm-master/next-frontend`
+- 位置：`I:/LGCT-erp-crm-master/next-frontend`
 - Next.js 16 App Router + TS + Tailwind v4 + ShadCN UI + Zustand + TanStack Query + react-hook-form + zod + axios + dayjs + lucide-react
 - 后端：`next-backend`，独立服务，HTTP 调用 `/api`
 

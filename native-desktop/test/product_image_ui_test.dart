@@ -1,15 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:idurar_erp_native/api_client.dart';
-import 'package:idurar_erp_native/app_controller.dart';
-import 'package:idurar_erp_native/detail_sheet.dart';
-import 'package:idurar_erp_native/image_cache_service.dart';
-import 'package:idurar_erp_native/models.dart';
-import 'package:idurar_erp_native/product_thumbnail.dart';
-import 'package:idurar_erp_native/product_view.dart';
-import 'package:idurar_erp_native/sales_pos_view.dart';
-import 'package:idurar_erp_native/theme.dart';
+import 'package:lgct_erp_native/api_client.dart';
+import 'package:lgct_erp_native/app_controller.dart';
+import 'package:lgct_erp_native/detail_sheet.dart';
+import 'package:lgct_erp_native/image_cache_service.dart';
+import 'package:lgct_erp_native/models.dart';
+import 'package:lgct_erp_native/product_thumbnail.dart';
+import 'package:lgct_erp_native/product_view.dart';
+import 'package:lgct_erp_native/sales_pos_view.dart';
+import 'package:lgct_erp_native/theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeImageCache extends ImageCacheService {

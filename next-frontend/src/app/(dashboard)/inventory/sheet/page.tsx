@@ -20,7 +20,7 @@ interface Row {
   retailPrice: number;
 }
 
-const DRAFT_KEY = 'idurar:inventory-sheet:draft';
+const DRAFT_KEY = 'lgct:inventory-sheet:draft';
 const emptyRow = (barcode = ''): Row => ({
   key: Date.now() + Math.floor(Math.random() * 1000),
   barcode,

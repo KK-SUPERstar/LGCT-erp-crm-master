@@ -5,14 +5,14 @@ import 'home_screen.dart';
 import 'login_screen.dart';
 import 'theme.dart';
 
-class IdurarApp extends StatefulWidget {
-  const IdurarApp({super.key});
+class LgctApp extends StatefulWidget {
+  const LgctApp({super.key});
 
   @override
-  State<IdurarApp> createState() => _IdurarAppState();
+  State<LgctApp> createState() => _LgctAppState();
 }
 
-class _IdurarAppState extends State<IdurarApp> {
+class _LgctAppState extends State<LgctApp> {
   final AppController _controller = AppController();
 
   @override
@@ -30,7 +30,7 @@ class _IdurarAppState extends State<IdurarApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'IDURAR ERP Native',
+      title: 'LGCT ERP Native',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       home: AnimatedBuilder(
@@ -78,7 +78,7 @@ class _BootingScreen extends StatelessWidget {
             ),
             const SizedBox(height: 22),
             const Text(
-              'IDURAR ERP',
+              'LGCT ERP',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 15,

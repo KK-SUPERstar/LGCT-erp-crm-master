@@ -1,4 +1,4 @@
-package com.idurar.erp_mobile
+package com.lgct.erp_mobile
 
 import io.flutter.embedding.android.FlutterActivity
 

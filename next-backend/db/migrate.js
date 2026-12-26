@@ -192,7 +192,7 @@ function parseUri(uri) {
     port: Number(u.port) || 5432,
     user: decodeURIComponent(u.username || 'postgres'),
     password: decodeURIComponent(u.password || ''),
-    database: (u.pathname || '/idurar_erp').replace(/^\//, '') || 'idurar_erp',
+    database: (u.pathname || '/lgct_erp').replace(/^\//, '') || 'lgct_erp',
   };
 }
 
@@ -297,7 +297,7 @@ async function main() {
       port: 5432,
       user: 'postgres',
       password: 'postgres',
-      database: 'idurar_erp',
+      database: 'lgct_erp',
     }),
     ...(ssl ? { ssl } : {}),
   });
