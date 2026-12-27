@@ -38,6 +38,30 @@ function normalizeItems(items: InvoiceItem[]) {
   });
 }
 
+/** 明细校验：数量与单价必须为非负有限数字，避免负数明细算出负总额 */
+function itemError(items: InvoiceItem[]): string | null {
+  for (let i = 0; i < (items || []).length; i++) {
+    const it = items[i] || {};
+    const q = Number(it.quantity);
+    const p = Number(it.price);
+    if (!Number.isFinite(q) || q < 0) return `第${i + 1}行 数量无效`;
+    if (!Number.isFinite(p) || p < 0) return `第${i + 1}行 单价无效`;
+  }
+  return null;
+}
+
+/** 税率/折扣（百分比）校验：税率不能为负，折扣只能在 0~100 */
+function taxDiscountError(taxRateRaw: any, discountRaw: any): string | null {
+  const tax = Number(taxRateRaw ?? 0);
+  const discount = Number(discountRaw ?? 0);
+  if (!Number.isFinite(tax) || tax < 0) return '税率无效';
+  if (!Number.isFinite(discount) || discount < 0 || discount > 100) return '折扣无效（应为 0~100 的百分比）';
+  return null;
+}
+
+const INVOICE_PAY_STATUS = new Set(['unpaid', 'partially', 'paid']);
+const INVOICE_STATUS = new Set(['draft', 'pending', 'sent', 'paid', 'overdue', 'cancelled']);
+
 /** 按明细 + 税率 + 折扣百分比计算金额 */
 function calcTotals(items: InvoiceItem[], taxRateRaw: any, discountRaw: any) {
   const taxRate = Number(taxRateRaw) || 0;
@@ -61,6 +85,11 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   if (!client) return fail('请选择客户');
   if (!Array.isArray(items) || items.length === 0) return fail('发票明细不能为空');
+
+  const itemErr = itemError(items);
+  if (itemErr) return fail(itemErr, 400);
+  const tdErr = taxDiscountError(body.taxRate, body.discount);
+  if (tdErr) return fail(tdErr, 400);
 
   const { subTotal, taxTotal, total, taxRate, discountPct } = calcTotals(
     items,
@@ -153,6 +182,11 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
         Array.isArray(body.items) || body.taxRate !== undefined || body.discount !== undefined;
 
       if (shouldRecalc) {
+        const itemErr = itemError(nextItems);
+        if (itemErr) return fail(itemErr, 400);
+        const tdErr = taxDiscountError(nextTaxRate, nextDiscount);
+        if (tdErr) return fail(tdErr, 400);
+
         const { subTotal, taxTotal, total } = calcTotals(nextItems, nextTaxRate, nextDiscount);
         push('items', JSON.stringify(normalizeItems(nextItems)));
         push('taxRate', Number(nextTaxRate) || 0);
@@ -165,6 +199,12 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
       // 其余可更新字段（不含已处理的金额/明细）
       for (const col of ['client', 'date', 'expiredDate', 'currency', 'notes', 'status', 'paymentStatus']) {
         if (body[col] === undefined) continue;
+        if (col === 'status' && !INVOICE_STATUS.has(String(body[col]))) {
+          return fail('发票状态无效', 400);
+        }
+        if (col === 'paymentStatus' && !INVOICE_PAY_STATUS.has(String(body[col]))) {
+          return fail('收款状态无效', 400);
+        }
         if (col === 'date' || col === 'expiredDate') {
           push(col, body[col] ? new Date(body[col]) : null);
         } else {
@@ -172,9 +212,11 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
         }
       }
 
-      // 未触发重算时，允许直接改总额（简单编辑场景）
+      // 未触发重算时，允许直接改总额（简单编辑场景）；金额不能为负
       if (!shouldRecalc && body.total !== undefined) {
-        push('total', round2(body.total));
+        const totalNum = Number(body.total);
+        if (!Number.isFinite(totalNum) || totalNum < 0) return fail('发票金额不能为负数', 400);
+        push('total', round2(totalNum));
       }
 
       if (sets.length) {

@@ -27,6 +27,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   if (!supplier) return fail('请选择供货商');
   if (!items || !Array.isArray(items) || items.length === 0) return fail('采购明细不能为空');
 
+  // 供货商存在性校验：与销售单客户校验一致，避免悬挂引用
+  const supplierRow = await queryOne(
+    `SELECT "_id" FROM "suppliers" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
+    [supplier]
+  );
+  if (!supplierRow) return fail('供货商不存在或已删除', 400);
+
   const prepared: any[] = [];
   const failures: { row: number; barcode: string; reason: string }[] = [];
 

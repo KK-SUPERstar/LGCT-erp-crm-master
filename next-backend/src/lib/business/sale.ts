@@ -49,6 +49,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   if (!client) return fail('请选择客户');
   if (!items || !Array.isArray(items) || items.length === 0) return fail('销售明细不能为空');
 
+  // 客户存在性校验：避免写出指向不存在客户的孤儿单据（破坏对账/应收口径）
+  const clientRow = await queryOne(
+    `SELECT "_id" FROM "clients" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
+    [client]
+  );
+  if (!clientRow) return fail('客户不存在或已删除', 400);
+
   const prepared: PreparedItem[] = [];
   const failures: { row: number; barcode: string; reason: string }[] = [];
 

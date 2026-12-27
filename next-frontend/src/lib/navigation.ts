@@ -39,7 +39,7 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { title: '销售大盘', href: '/', icon: BarChart3, module: 'dashboard' },
-  { title: '审批中心', href: '/approvals', icon: ClipboardCheck, module: 'dashboard' },
+  { title: '审批中心', href: '/approvals', icon: ClipboardCheck, module: 'finance' },
   { title: '发票', href: '/invoice', icon: Container, module: 'invoice' },
   {
     title: '财务',
