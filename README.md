@@ -13,8 +13,8 @@
 
 | 演示登录 | 内容 |
 | --- | --- |
-| 账号 | dmin@admin.com |
-| 密码 | dmin123 |
+| 账号 | admin@admin.com |
+| 密码 | admin123 |
 
 ### 界面截图
 
@@ -28,7 +28,13 @@
 
 ### 桌面端运行截图
 
-![LGCT ERP Windows 桌面端概览](docs/demo/desktop-overview.png)
+| 概览 | 商品管理 |
+| --- | --- |
+| ![LGCT ERP Windows 桌面端概览](docs/demo/desktop-overview.png) | ![LGCT ERP 桌面端商品管理](docs/demo/desktop-products.png) |
+
+| 系统设置 · 对接与导入 | 系统设置 · 数据库备份 |
+| --- | --- |
+| ![桌面端系统设置-对接与导入](docs/demo/desktop-settings-sync.png) | ![桌面端系统设置-数据库备份](docs/demo/desktop-settings-backup.png) |
 
 ## 技术栈
 
