@@ -2,6 +2,29 @@
 
 自用的 ERP / CRM 系统，覆盖商品、库存、采购、销售、会员、财务审核与系统设置等业务，提供 Web 端、Windows 桌面端和移动端。
 
+本仓库源自 [IDURAR ERP CRM](https://github.com/idurar/idurar-erp-crm)，但已重写前后端技术栈并扩展业务流程。当前部署不使用原版 MongoDB / Express / Ant Design 架构。
+
+## 在线演示
+
+[打开 ERP / CRM 演示站](https://37kx1kqu5vbhf2lvp17.traesite.cn/login)
+
+> [!WARNING]
+> 此演示网站仅供测试，不可用于实际生产。请勿录入真实业务数据。将演示网站用于实际生产造成的数据丢失等后果，由使用者自行承担。
+
+| 演示登录 | 内容 |
+| --- | --- |
+| 账号 | dmin@admin.com |
+| 密码 | dmin123 |
+
+### 界面截图
+
+| 登录页 | 新建销售订单 |
+| --- | --- |
+| ![ERP 登录页](docs/demo/login.jpg) | ![新建销售订单](docs/demo/sales-order.jpg) |
+
+| 新增采购单 | 库存盘点与批量导入 |
+| --- | --- |
+| ![新增采购单](docs/demo/purchase-order.jpg) | ![库存盘点与批量导入](docs/demo/inventory-count.jpg) |
 ## 技术栈
 
 | 层 | 目录 | 技术 |
@@ -92,6 +115,6 @@ node scripts/gen-types.js --check   # CI 校验
 - 登录使用 HttpOnly Cookie + CSRF 校验，接口按租户与模块权限收敛
 - 服务器管理中的数据库密码落库前用 AES-256-GCM 加密
 
-## 许可
+## 来源与许可
 
-本项目以 GNU Affero General Public License v3.0 发布，详见 `LICENSE`。
+保留 IDURAR 上游项目及其作者贡献的署名。本项目以 GNU Affero General Public License v3.0 发布，详见 `LICENSE`；第三方组件按各自许可使用。本项目与上游 IDURAR SaaS 服务不是同一部署。
