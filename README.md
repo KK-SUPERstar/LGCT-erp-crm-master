@@ -25,6 +25,11 @@
 | 新增采购单 | 库存盘点与批量导入 |
 | --- | --- |
 | ![新增采购单](docs/demo/purchase-order.jpg) | ![库存盘点与批量导入](docs/demo/inventory-count.jpg) |
+
+### 桌面端运行截图
+
+![LGCT ERP Windows 桌面端概览](docs/demo/desktop-overview.png)
+
 ## 技术栈
 
 | 层 | 目录 | 技术 |
