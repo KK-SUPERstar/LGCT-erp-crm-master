@@ -5,8 +5,8 @@
  * 不写入 adminpasswords.loggedSessions，因此切换数据库后当前管理会话仍然有效，
  * 便于在连接配错时立即恢复。
  *
- * 如果配置了 SERVER_ADMIN_USER / SERVER_ADMIN_PASSWORD，也允许使用这组
- * 不依赖数据库的应急凭据登录。
+ * 如果配置了 SERVER_ADMIN_USER / SERVER_ADMIN_PASSWORD（或独立运维入口的
+ * OPS_ADMIN_USER / OPS_ADMIN_PASSWORD），也允许使用这组不依赖数据库的应急凭据登录。
  */
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -35,20 +35,61 @@ function safeEqual(a: string, b: string) {
   return crypto.timingSafeEqual(left, right);
 }
 
+function envCredentials() {
+  // 独立运维控制平面优先使用 OPS_ADMIN_*；未单独配置时兼容既有 SERVER_ADMIN_*。
+  const user = String(
+    process.env.OPS_ADMIN_USER?.trim() || process.env.SERVER_ADMIN_USER?.trim() || ''
+  );
+  const password = String(
+    process.env.OPS_ADMIN_PASSWORD || process.env.SERVER_ADMIN_PASSWORD || ''
+  );
+  return { user, password };
+}
+
 function tryEnvLogin(username: string, password: string): string | null {
-  const envUser = String(process.env.SERVER_ADMIN_USER || '').trim();
-  const envPassword = String(process.env.SERVER_ADMIN_PASSWORD || '');
+  const { user: envUser, password: envPassword } = envCredentials();
   if (!envUser || !envPassword) return null;
   if (!safeEqual(username, envUser) || !safeEqual(password, envPassword)) return null;
   return sign(
     {
       id: 'env-server-admin',
-      name: 'Server Admin',
+      name: 'Ops Admin',
       email: envUser,
       role: 'owner',
     },
     'env'
   );
+}
+
+/**
+ * 独立运维入口专用登录：只接受环境变量应急凭据，不回退到业务库 owner/admin。
+ * 用于 /admin 控制平面，避免数据库账号同时成为基础设施运维入口。
+ */
+export async function loginServerAdminEnvOnly(
+  username: string,
+  password: string
+): Promise<{ token: string; identity: ServerAdminIdentity }> {
+  const account = String(username || '').trim();
+  const pwd = String(password || '');
+  if (!account || !pwd) {
+    throw Object.assign(new Error('请输入运维管理员账号和密码'), { status: 400 });
+  }
+
+  const token = tryEnvLogin(account, pwd);
+  if (!token) {
+    throw Object.assign(new Error('运维管理员账号或密码不正确'), { status: 403 });
+  }
+
+  return {
+    token,
+    identity: {
+      id: 'env-server-admin',
+      name: 'Ops Admin',
+      email: account,
+      role: 'owner',
+      via: 'env',
+    },
+  };
 }
 
 export async function loginServerAdmin(
