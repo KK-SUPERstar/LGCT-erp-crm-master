@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Plus, Search, Upload, Download } from 'lucide-react';
 import { ProductImportDrawer } from '@/components/product-import-drawer';
+import { ProductImageField, ProductThumbnail } from '@/components/product-image';
 import { exportCsv } from '@/lib/export-csv';
 
 const emptyForm = {
@@ -23,6 +24,7 @@ const emptyForm = {
   retailPrice: 0,
   minStock: 0,
   description: '',
+  image: '',
 };
 
 type ChipKey = 'all' | 'low' | 'pending';
@@ -41,6 +43,7 @@ export default function ProductPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const pendingFocus = useRef<string | null>(null);
 
@@ -109,11 +112,13 @@ export default function ProductPage() {
       retailPrice: Number(row.retailPrice || 0),
       minStock: Number(row.minStock || 0),
       description: row.description || '',
+      image: row.image || '',
     });
     setOpen(true);
   };
 
   const submit = async () => {
+    if (uploadingImage) return toast.warning('商品图片仍在上传，请等待上传完成');
     if (!form.name.trim()) return toast.warning('请输入商品名称');
     setSaving(true);
     try {
@@ -160,9 +165,12 @@ export default function ProductPage() {
       key: 'name',
       title: '商品',
       render: (r) => (
-        <div className="min-w-0">
-          <p className="truncate text-cn-sm text-ink">{r.name}</p>
-          <p className="num truncate text-cn-xs text-ink-3">{r.barcode || '—'}</p>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ProductThumbnail imageKey={r.image} size={36} />
+          <div className="min-w-0">
+            <p className="truncate text-cn-sm text-ink">{r.name}</p>
+            <p className="num truncate text-cn-xs text-ink-3">{r.barcode || '—'}</p>
+          </div>
         </div>
       ),
     },
@@ -343,21 +351,32 @@ export default function ProductPage() {
 
       <Drawer
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          if (!next && uploadingImage) return;
+          setOpen(next);
+        }}
         title={editing ? '编辑商品' : '新建商品'}
         description={editing ? `#${editing.name}` : '条码可留空，后续导入自动生成'}
         width={560}
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>
+            <Button variant="outline" disabled={saving || uploadingImage} onClick={() => setOpen(false)}>
               取消
             </Button>
-            <Button onClick={submit} disabled={saving}>
-              {saving ? '保存中…' : editing ? '保存' : '创建'}
+            <Button onClick={submit} disabled={saving || uploadingImage}>
+              {uploadingImage ? '上传图片中…' : saving ? '保存中…' : editing ? '保存' : '创建'}
             </Button>
           </div>
         }
       >
+        <FormGroup title="商品图片">
+          <ProductImageField
+            value={form.image}
+            onChange={(image) => setForm((f) => ({ ...f, image }))}
+            onBusyChange={setUploadingImage}
+          />
+        </FormGroup>
+
         <FormGroup title="基本信息">
           <Input
             value={form.name}
