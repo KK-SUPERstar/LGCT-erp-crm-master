@@ -47,10 +47,14 @@ export function rateLimit(key: string, limit: number, windowMs: number): RateLim
   return { ok: true, retryAfterSec: 0 };
 }
 
-/** 从请求头提取来源 IP；注意 X-Forwarded-For 可被客户端伪造，仅在可信代理后才有意义 */
+/**
+ * 来源 IP 解析：只信任本服务入口（server.js）写入的 x-real-ip。
+ *
+ * 客户端可任意伪造 X-Forwarded-For / X-Real-IP，直接读取转发头会让限流
+ * 被「每请求换一个伪造 IP」完全绕过。生产启动入口 server.js 会在进入 Next
+ * 之前用 socket 对端地址（或按 TRUSTED_PROXY_COUNT 从可信代理链计算）覆盖
+ * x-real-ip / x-forwarded-for，因此这里只读 x-real-ip。
+ */
 export function clientIp(req: Request): string {
-  const forwarded = req.headers.get('x-forwarded-for') || '';
-  const first = forwarded.split(',')[0]?.trim();
-  if (first) return first.slice(0, 64);
   return (req.headers.get('x-real-ip') || 'unknown').slice(0, 64);
 }

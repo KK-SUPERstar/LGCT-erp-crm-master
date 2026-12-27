@@ -70,7 +70,9 @@ export const ENTITY_MODULE: Record<string, string> = {
   // 商机看板归客户经营；跟进记录随商机一起授权
   opportunity: 'customer',
   opportunitynote: 'customer',
-  approval: 'dashboard',
+  // 审批中心归财务职能：此前挂 dashboard，导致 custom 权限账号（如 [finance, approve, sale]）
+  // 缺 dashboard 模块时审批中心完全不可用（即便已授予 approve 动作权限）。decide 的 approve 动作校验仍独立生效。
+  approval: 'finance',
 };
 
 export const GRANTABLE_MODULES = MODULES.filter((m) => m !== 'settings' && m !== 'staff');

@@ -10,6 +10,7 @@ import { hydrateRefs } from '@/lib/db/hydrate';
 import { ok, notFound, fail } from '@/lib/http/response';
 import { pageParams, json, qs } from '@/lib/http/req';
 import { resolveTenant } from '@/lib/db/tenant';
+import { findUnsafeField } from '@/lib/http/inputGuard';
 
 export interface Ctx {
   req: NextRequest;
@@ -98,8 +99,23 @@ export async function handleRead(ctx: Ctx) {
 }
 
 /* ---------------- 创建 ---------------- */
+/**
+ * 通用 update 禁止直接改写的业务实体：
+ * 这些实体存在需要业务守卫的字段（金额、状态、归属、单据号、库存数量等），
+ * 只能走各自的专用接口（如 sale/priceAudit、purchase/audit、invoice/update），
+ * 不能经由通用 handleUpdate 绕过审批、金额校验或库存联动。
+ */
+const GENERIC_UPDATE_DENIED = new Set([
+  'sale', 'purchase', 'salesreturn', 'purchasereturn', 'payment', 'paymentout',
+  'inventory', 'quote', 'supplierprice', 'pricechange',
+]);
+
 export async function handleCreate(ctx: Ctx) {
   const body = await json(ctx.req);
+  const badField = findUnsafeField(body, ctx.meta.writable);
+  if (badField) {
+    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+  }
   // 租户由服务端写入，忽略前端传入的 tenant_id，避免越权写入他人租户
   const data: Record<string, any> = {
     createdBy: ctx.admin._id,
@@ -141,7 +157,14 @@ export async function handleCreate(ctx: Ctx) {
 
 /* ---------------- 更新 ---------------- */
 export async function handleUpdate(ctx: Ctx) {
+  if (GENERIC_UPDATE_DENIED.has(ctx.entity)) {
+    return fail('该业务单据不支持通用更新，请使用对应业务接口', 403);
+  }
   const body = await json(ctx.req);
+  const badField = findUnsafeField(body, ctx.meta.writable);
+  if (badField) {
+    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+  }
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const sets: string[] = [];
   const values: any[] = [ctx.id];

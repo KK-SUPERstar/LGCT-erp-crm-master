@@ -75,24 +75,25 @@ export async function loginServerAdmin(
     };
   }
 
+  // 登录文案统一：账号不存在 / 已停用 / 密码错误 / 角色不符 均返回同 403 同文案，
+  // 避免通过响应差异枚举有效账号。注意：server-admin token 不写入 loggedSessions，
+  // 签发后 2 小时内不可撤销（设计使然：库切换恢复场景），属已知限制。
+  const invalidAdmin = () =>
+    Object.assign(new Error('管理员账号或密码不正确'), { status: 403 });
+
   const admin = await queryOne<any>(
     `SELECT * FROM "admins" WHERE ("email" = $1 OR "name" = $1) AND "removed" = false LIMIT 1`,
     [account]
   );
-  if (!admin || admin.enabled === false) {
-    throw Object.assign(new Error('账号不存在或已被停用'), { status: 403 });
-  }
-  if (!['owner', 'admin'].includes(String(admin.role))) {
-    throw Object.assign(new Error('仅 owner / admin 可进入服务端管理'), { status: 403 });
-  }
+  if (!admin || admin.enabled === false) throw invalidAdmin();
+
   const pw = await queryOne<any>(
     `SELECT * FROM "adminpasswords" WHERE "user" = $1 AND "removed" = false LIMIT 1`,
     [admin._id]
   );
   const isMatch = await bcrypt.compare((pw?.salt || '') + pwd, pw?.password || '');
-  if (!isMatch) {
-    throw Object.assign(new Error('管理员账号或密码不正确'), { status: 403 });
-  }
+  if (!isMatch) throw invalidAdmin();
+  if (!['owner', 'admin'].includes(String(admin.role))) throw invalidAdmin();
 
   const identity: ServerAdminIdentity = {
     id: String(admin._id),

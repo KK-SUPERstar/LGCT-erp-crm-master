@@ -89,29 +89,22 @@ export async function login(input: LoginInput) {
       : `SELECT * FROM "admins" WHERE "name" = $1 AND "removed" = false LIMIT 1`,
     [keyword]
   );
-  // 账号不存在与密码错误返回同一文案，避免攻击者用 404/403 差异枚举有效账号
-  if (!admin) {
+  // 账号不存在 / 已禁用 / 密码错误：统一 401 + 同一文案，
+  // 避免攻击者通过状态码或文案差异枚举有效账号（含被禁用账号）。
+  const invalid = () => {
     const err: any = new Error('账号或密码错误');
     err.status = 401;
-    throw err;
-  }
+    return err;
+  };
+  if (!admin) throw invalid();
 
   const pw = await queryOne<any>(
     `SELECT * FROM "adminpasswords" WHERE "user" = $1 AND "removed" = false LIMIT 1`,
     [admin._id]
   );
-  if (!admin.enabled) {
-    const err: any = new Error('Your account is disabled, contact your account administrator');
-    err.status = 409;
-    throw err;
-  }
 
   const isMatch = await bcrypt.compare((pw?.salt || '') + input.password, pw?.password || '');
-  if (!isMatch) {
-    const err: any = new Error('Invalid credentials.');
-    err.status = 403;
-    throw err;
-  }
+  if (!isMatch || !admin.enabled) throw invalid();
 
   const token = jwt.sign({ id: admin._id, tid: sanitizeTenant(admin.tenant_id) }, jwtSecret(), {
     expiresIn: input.remember ? REMEMBER_DAYS * 24 + 'h' : '24h',

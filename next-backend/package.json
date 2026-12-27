@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev -p 8890",
     "build": "next build",
-    "start": "next start -p 8890",
+    "start": "node server.js",
     "db:migrate": "node db/migrate.js",
     "db:migrate:dry": "node db/migrate.js --dry-run"
   },
