@@ -14,6 +14,7 @@ const REQUIRED_MIGRATIONS = [
   '002_tenant_isolation',
   '003_server_admin_audit',
   '004_capability_registry',
+  '005_workflow_orchestration',
 ];
 
 async function assertSchemaReady(): Promise<void> {

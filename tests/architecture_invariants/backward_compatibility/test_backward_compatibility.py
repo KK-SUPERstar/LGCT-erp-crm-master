@@ -92,3 +92,59 @@ def test_registry_fails_closed_without_route_inventory():
     source = inv.read(inv.POLICY / "capabilityRegistry.ts")
     assert "existsSync(API_ROOT)" in source, "路由清单纯打包部署时无兜底判断，存在 fail-open 风险"
     assert "api 清单" in source or "无法核对" in source or "missing" in source, "缺少不可达时的失败文案"
+
+
+# ---------------------------------------------------------------- 租户流程版本
+
+def test_published_workflow_frozen_by_code():
+    """流程版本发布后不可原地改，否则已绑定租户的流程会被静默改写。"""
+    source = inv.read(inv.POLICY / "workflowRegistry.ts")
+    assert "该流程版本已发布，不能原地修改" in source, "缺少流程版本冻结拦截"
+
+
+def test_publish_does_not_migrate_bindings():
+    """平台发布新流程版本不得自动迁移租户绑定：导入新版本必须显式 bind。"""
+    source = inv.read(inv.POLICY / "workflowRegistry.ts")
+    publish_block = source.split("export async function publishWorkflowVersion")[1]
+    publish_block = publish_block.split("export async function bindWorkflow")[0]
+    assert "cp_workflow_bindings" not in publish_block, "发布流程时改动了租户绑定，违反「不自动迁移」"
+
+
+def test_binding_is_pinned_per_tenant(cp_db):
+    """同一模板下每个租户只有一个生效绑定，且必须唯一指向一个版本。"""
+    dupes = inv.fetch_all(
+        cp_db,
+        """
+        SELECT "template_code","tenant_id", count(*) AS n
+        FROM "cp_workflow_bindings"
+        GROUP BY 1,2 HAVING count(*) > 1
+        """,
+    )
+    assert not dupes, f"租户存在多条流程绑定：{dupes}"
+    rows = inv.fetch_all(cp_db, 'SELECT "template_code","tenant_id","status" FROM "cp_workflow_bindings"')
+    bad_status = [r for r in rows if r["status"] not in ("active", "disabled")]
+    assert not bad_status, f"绑定状态非法：{bad_status}"
+
+
+def test_tenant_version_not_auto_upgraded(cp_db):
+    """模板有更新版本时，已绑定租户仍应停在原版本（除非显式重新绑定）。"""
+    rows = inv.fetch_all(
+        cp_db,
+        """
+        SELECT b."template_code", b."tenant_id", v."version" AS bound_version,
+               (SELECT max(w."version") FROM "cp_workflow_versions" w
+                WHERE w."template_code" = b."template_code" AND w."published_at" IS NOT NULL) AS latest
+        FROM "cp_workflow_bindings" b
+        JOIN "cp_workflow_versions" v ON v."_id" = b."workflow_version_id"
+        """,
+    )
+    expected_rows = inv.scalar(cp_db, 'SELECT count(*) FROM "cp_workflow_bindings"')
+    assert len(rows) == expected_rows, "绑定与版本无法一一对应（存在悬空绑定）"
+    drifted = []
+    for row in rows:
+        try:
+            if row["latest"] and inv.compare_versions(row["bound_version"], row["latest"]) > 0:
+                drifted.append(f"{row['template_code']}@{row['tenant_id']} 绑定版本高于最新发布版")
+        except (TypeError, ValueError):
+            drifted.append(f"{row['template_code']} 版本号不可比较")
+    assert not drifted, f"绑定版本异常：{drifted}"

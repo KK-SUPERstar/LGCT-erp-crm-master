@@ -116,3 +116,51 @@ def test_registry_uses_parameterised_sql():
     source = inv.read(inv.POLICY / "capabilityRegistry.ts")
     suspicious = re.findall(r"(?:WHERE|VALUES)[^`]*\$\{", source)
     assert not suspicious, f"发现字符串拼接进 SQL 的痕迹：{suspicious[:3]}"
+
+
+# ---------------------------------------------------------------- 流程编排核心约束
+
+def test_guardrails_keep_core_constraints():
+    """库存入账与财务落账是底线，任何模块的核心约束都必须包含它们。"""
+    guardrails = inv.workflow_guardrails()
+    assert guardrails, "未解析到 WORKFLOW_GUARDRAILS"
+    for module, required in inv.CORE_MANDATORY.items():
+        actual = guardrails.get(module, set())
+        missing = sorted(required - actual)
+        assert not missing, f"{module} 核心约束缺失：{missing}"
+
+
+def test_guardrail_order_enforced():
+    """顺序约束必须真实写在实现里：收货→入账、入账→应付/应收。"""
+    source = inv.read(inv.POLICY / "workflowRegistry.ts")
+    for pair in (
+        "['inventory.receive', 'inventory.post']",
+        "['inventory.post', 'finance.create_payable']",
+        "['inventory.post', 'finance.create_receivable']",
+    ):
+        assert pair in source, f"缺少顺序约束：{pair}"
+    assert "guardrail-order" in source and "indexOf" in source, "顺序约束未做实际比较"
+
+
+def test_workflow_publish_blocks_failed_gate():
+    source = inv.read(inv.POLICY / "workflowRegistry.ts")
+    assert "发布门禁未通过" in source, "发布路径缺少门禁拦截文案"
+    assert '"cp_workflow_versions" SET "published_at"' in source, "未见发布落库语句"
+    # 发布时必须现场重算，而不是复用声明时的结论
+    publish_block = source.split("export async function publishWorkflowVersion")[1][:2200]
+    assert "evaluateWorkflowGate" in publish_block, "发布时未重算门禁，草稿期变化会被漏检"
+
+
+def test_workflow_bind_requires_published_and_gate():
+    source = inv.read(inv.POLICY / "workflowRegistry.ts")
+    bind_block = source.split("export async function bindWorkflow")[1][:1600]
+    assert "尚未发布" in bind_block, "绑定未校验发布状态"
+    assert "未通过门禁" in bind_block, "绑定未校验门禁结论"
+    assert "ON CONFLICT" in bind_block, "同租户重复绑定未做幂等更新"
+
+
+def test_declared_action_must_use_registered_permission():
+    """动作声明的权限模块/动作必须在代码里的权限模型内，否则权限校验永远放行。"""
+    source = inv.read(inv.POLICY / "workflowRegistry.ts")
+    assert "MODULES as readonly string[]" in source and "ACTIONS as readonly string[]" in source
+    assert "权限模块未注册" in source and "权限动作未注册" in source

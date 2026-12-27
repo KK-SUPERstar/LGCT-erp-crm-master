@@ -256,6 +256,68 @@ const MIGRATIONS = [
        ON "cp_frontend_registries" ("reported_at" DESC)`,
     ],
   },
+  {
+    version: '005_workflow_orchestration',
+    label: '租户流程编排：原子能力目录、流程版本、租户绑定',
+    sqls: [
+      `CREATE TABLE IF NOT EXISTS "cp_actions" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "code" VARCHAR(128) NOT NULL UNIQUE,
+        "name" VARCHAR(128) NOT NULL,
+        "module" VARCHAR(32) NOT NULL,
+        "kind" VARCHAR(16) NOT NULL DEFAULT 'command',
+        "entry_api" VARCHAR(256) NOT NULL DEFAULT '',
+        "permission_module" VARCHAR(32),
+        "permission_action" VARCHAR(32),
+        "description" VARCHAR(512) NOT NULL DEFAULT '',
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      // 平台内置的原子能力目录：流程编排只能引用已登记动作，避免租户流程指向不存在的实现
+      `INSERT INTO "cp_actions" ("_id","code","name","module","kind") VALUES
+        ('act-purchase-create-request','purchase.create_request','创建采购申请','purchase','command'),
+        ('act-purchase-approve','purchase.approve','审核采购申请','purchase','decision'),
+        ('act-purchase-create-order','purchase.create_order','创建采购订单','purchase','command'),
+        ('act-supplier-check-credit','supplier.check_credit','检查供应商额度','purchase','guard'),
+        ('act-quality-inspect','quality.inspect','执行质量检查','purchase','command'),
+        ('act-inventory-receive','inventory.receive','确认收货','inventory','command'),
+        ('act-inventory-post','inventory.post','库存入账','inventory','guard'),
+        ('act-finance-create-payable','finance.create_payable','生成应付账款','finance','command'),
+        ('act-sale-create-order','sale.create_order','创建销售订单','sale','command'),
+        ('act-sale-approve','sale.approve','销售审批','sale','decision'),
+        ('act-sale-check-credit','sale.check_credit','客户信用校验','sale','guard'),
+        ('act-finance-create-receivable','finance.create_receivable','生成应收账款','finance','command')
+       ON CONFLICT ("code") DO NOTHING`,
+      `CREATE TABLE IF NOT EXISTS "cp_workflow_versions" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "template_code" VARCHAR(128) NOT NULL,
+        "module" VARCHAR(32) NOT NULL,
+        "version" VARCHAR(32) NOT NULL,
+        "definition" JSONB NOT NULL,
+        "gate_passed" BOOLEAN NOT NULL DEFAULT false,
+        "gate_result" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "published_at" TIMESTAMPTZ,
+        "created_by" VARCHAR(128),
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "uq_cp_workflow_version" UNIQUE ("template_code", "version")
+      )`,
+      `CREATE TABLE IF NOT EXISTS "cp_workflow_bindings" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "template_code" VARCHAR(128) NOT NULL,
+        "workflow_version_id" VARCHAR(64) NOT NULL
+          REFERENCES "cp_workflow_versions" ("_id") ON DELETE CASCADE,
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'active',
+        "bound_by" VARCHAR(128),
+        "bound_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "note" VARCHAR(512),
+        CONSTRAINT "uq_cp_workflow_binding" UNIQUE ("template_code", "tenant_id")
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_cp_workflow_template"
+       ON "cp_workflow_versions" ("template_code", "created_at" DESC)`,
+      `CREATE INDEX IF NOT EXISTS "idx_cp_workflow_bind_tenant"
+       ON "cp_workflow_bindings" ("tenant_id", "status")`,
+    ],
+  },
 ];
 
 /* ============================================================

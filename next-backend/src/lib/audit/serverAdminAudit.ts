@@ -39,6 +39,10 @@ export const ADMIN_AUDIT_ACTIONS = {
   CAPABILITY_PUBLISH: 'ops.capability.publish',
   CAPABILITY_ACTIVATE: 'ops.capability.activate',
   FRONTEND_REGISTRY_REPORT: 'ops.frontend.registry',
+  ACTION_DECLARE: 'ops.action.declare',
+  WORKFLOW_DECLARE: 'ops.workflow.declare',
+  WORKFLOW_PUBLISH: 'ops.workflow.publish',
+  WORKFLOW_BIND: 'ops.workflow.bind',
 } as const;
 
 const MAX_ACTION = 64;

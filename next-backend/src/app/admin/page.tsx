@@ -515,6 +515,142 @@ function CapabilityPanel({
   );
 }
 
+type WorkflowVersionItem = {
+  id: string;
+  version: string;
+  gatePassed: boolean;
+  gate: GateCheck[] | null;
+  published: boolean;
+  publishedAt: string | null;
+  stepCount: number;
+};
+type WorkflowBindingItem = {
+  tenantId: string;
+  versionId: string;
+  status: string;
+  boundAt: string;
+  note: string | null;
+};
+type WorkflowTemplate = {
+  templateCode: string;
+  module: string;
+  versions: WorkflowVersionItem[];
+  bindings: WorkflowBindingItem[];
+};
+type WorkflowData = {
+  guardrails: Record<string, { mandatory: string[]; order: string[][] }>;
+  templates: WorkflowTemplate[];
+};
+
+function WorkflowPanel({
+  data,
+  loading,
+  error,
+}: {
+  data: WorkflowData | null;
+  loading: boolean;
+  error: string;
+}) {
+  const templates = data?.templates || [];
+  const guardrails = data?.guardrails || {};
+  const versionLabel = (template: WorkflowTemplate, versionId: string) =>
+    template.versions.find((v) => v.id === versionId)?.version || '—';
+
+  return (
+    <section style={styles.auditCard}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+        <div style={styles.infoTitle}>租户流程编排（原子能力 + 版本绑定）</div>
+        <div style={{ ...styles.key, fontSize: 12 }}>{templates.length} 个流程模板</div>
+      </div>
+
+      {error && <div style={styles.error}>{error}</div>}
+
+      <div style={{ ...styles.key, fontSize: 12, margin: '8px 0', lineHeight: 1.7 }}>
+        核心约束（任何租户流程都不可绕过）：
+        {Object.entries(guardrails).map(([module, rule]) => (
+          <div key={module}>
+            {module} → 必需 {rule.mandatory.join('、')}
+            {rule.order.length
+              ? `；顺序 ${rule.order.map(([a, b]) => `${a} → ${b}`).join('，')}`
+              : ''}
+          </div>
+        ))}
+      </div>
+
+      <div style={styles.tableWrap}>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>流程模板</th>
+              <th style={styles.th}>版本</th>
+              <th style={styles.th}>步骤</th>
+              <th style={styles.th}>门禁</th>
+              <th style={styles.th}>绑定租户</th>
+            </tr>
+          </thead>
+          <tbody>
+            {templates.length === 0 ? (
+              <tr>
+                <td style={styles.td} colSpan={5}>
+                  {loading ? '加载中…' : '暂无流程模板（未声明任何租户流程）'}
+                </td>
+              </tr>
+            ) : (
+              templates.flatMap((template) =>
+                (template.versions.length ? template.versions : [null]).map((version, index) => {
+                  const blocked = (version?.gate || []).filter((check) => !check.passed);
+                  return (
+                    <tr key={`${template.templateCode}-${version?.id || 'empty'}`}>
+                      <td style={styles.td}>
+                        {index === 0 && (
+                          <>
+                            <div style={{ ...styles.key, ...styles.mono }}>{template.templateCode}</div>
+                            <div style={{ ...styles.key, fontSize: 12 }}>模块 {template.module}</div>
+                          </>
+                        )}
+                      </td>
+                      <td style={{ ...styles.td, ...styles.mono }}>{version?.version || '—'}</td>
+                      <td style={styles.td}>{version ? `${version.stepCount} 步` : '—'}</td>
+                      <td style={styles.td}>
+                        {!version ? (
+                          '—'
+                        ) : version.gatePassed ? (
+                          <span style={styles.successPill}>通过 6 项</span>
+                        ) : (
+                          <>
+                            <span style={styles.failurePill}>未通过</span>
+                            <div style={{ ...styles.key, fontSize: 12, marginTop: 4 }}>
+                              {blocked.map((check) => `${check.label}：${check.detail}`).join('；')}
+                            </div>
+                          </>
+                        )}
+                      </td>
+                      <td style={styles.td}>
+                        {index === 0 && template.bindings.length
+                          ? template.bindings
+                              .map(
+                                (binding) =>
+                                  `${binding.tenantId} → ${versionLabel(template, binding.versionId)}${
+                                    binding.status === 'active' ? '' : '（停用）'
+                                  }`
+                              )
+                              .join('、')
+                          : index === 0
+                            ? '—'
+                            : ''}
+                      </td>
+                    </tr>
+                  );
+                })
+              )
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function OpsAdminPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -529,6 +665,9 @@ export default function OpsAdminPage() {
   const [capabilities, setCapabilities] = useState<CapabilityData | null>(null);
   const [capabilityLoading, setCapabilityLoading] = useState(false);
   const [capabilityError, setCapabilityError] = useState('');
+  const [workflows, setWorkflows] = useState<WorkflowData | null>(null);
+  const [workflowLoading, setWorkflowLoading] = useState(false);
+  const [workflowError, setWorkflowError] = useState('');
 
   const loadConfig = useCallback(async (accessToken: string) => {
     const res = await fetch('/api/server-admin/config', {
@@ -624,6 +763,33 @@ export default function OpsAdminPage() {
     }
   }, []);
 
+  const loadWorkflows = useCallback(async (accessToken: string) => {
+    setWorkflowLoading(true);
+    setWorkflowError('');
+    try {
+      const res = await fetch('/api/server-admin/workflows', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        setToken('');
+        setData(null);
+        setWorkflows(null);
+        throw new Error('登录已过期，请重新验证');
+      }
+      if (!res.ok || body?.success === false) {
+        throw new Error(body?.message || `读取流程编排失败（HTTP ${res.status}）`);
+      }
+      setWorkflows((body.result || null) as WorkflowData | null);
+    } catch (err: any) {
+      setWorkflows(null);
+      setWorkflowError(err?.message || '读取流程编排失败');
+    } finally {
+      setWorkflowLoading(false);
+    }
+  }, []);
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (loading) return;
@@ -643,7 +809,7 @@ export default function OpsAdminPage() {
       setToken(accessToken);
       await loadConfig(accessToken);
       setPassword('');
-      await Promise.all([loadAudit(accessToken), loadMetrics(accessToken), loadCapabilities(accessToken)]);
+      await Promise.all([loadAudit(accessToken), loadMetrics(accessToken), loadCapabilities(accessToken), loadWorkflows(accessToken)]);
     } catch (err: any) {
       setToken('');
       setData(null);
@@ -659,7 +825,7 @@ export default function OpsAdminPage() {
     setError('');
     try {
       await loadConfig(token);
-      await Promise.all([loadAudit(token), loadMetrics(token), loadCapabilities(token)]);
+      await Promise.all([loadAudit(token), loadMetrics(token), loadCapabilities(token), loadWorkflows(token)]);
     } catch (err: any) {
       setError(err?.message || '刷新失败');
     } finally {
@@ -675,6 +841,8 @@ export default function OpsAdminPage() {
     setMetrics(null);
     setCapabilities(null);
     setCapabilityError('');
+    setWorkflows(null);
+    setWorkflowError('');
     setPassword('');
     setError('');
   };
@@ -789,6 +957,8 @@ export default function OpsAdminPage() {
                 loading={capabilityLoading}
                 error={capabilityError}
               />
+
+              <WorkflowPanel data={workflows} loading={workflowLoading} error={workflowError} />
 
               <div style={styles.notice}>
                 当前为控制平面第一阶段：独立登录、健康检查、只读运行状态与运维审计。数据库连接测试、保存和恢复操作复用既有

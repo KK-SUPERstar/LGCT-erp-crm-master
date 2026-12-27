@@ -82,3 +82,28 @@ def test_declared_migrations_are_real(cp_db):
         if required and required not in declared:
             broken.append(f"{row['version']} → {required}")
     assert not broken, f"契约依赖了代码中不存在的迁移：{broken}"
+
+# ---------------------------------------------------------------- 流程编排接口
+
+def test_workflow_routes_are_wired():
+    """流程编排四个入口必须存在且真的调用注册中心，而不是空壳返回 200。"""
+    expected = {
+        "/api/server-admin/actions": "declareAction",
+        "/api/server-admin/workflows": "declareWorkflowVersion",
+        "/api/server-admin/workflows/publish": "publishWorkflowVersion",
+        "/api/server-admin/workflows/bind": "bindWorkflow",
+    }
+    routes = {inv.api_route_path(f): f for f in inv.api_route_files()}
+    missing = [r for r in expected if r not in routes]
+    assert not missing, f"缺少流程编排接口：{missing}"
+    for route, func in expected.items():
+        source = inv.read(routes[route])
+        assert func in source, f"{route} 未调用 {func}"
+
+
+def test_declared_action_entry_api_exists(cp_db):
+    """动作声明里的 entryApi 必须能被路由清单解释，否则运行时会打空。"""
+    known = [inv.api_route_path(file) for file in inv.api_route_files()]
+    rows = inv.fetch_all(cp_db, 'SELECT "code","entry_api" FROM "cp_actions" WHERE "entry_api" <> %s', ("",))
+    broken = [f"{r['code']} → {r['entry_api']}" for r in rows if not inv.is_api_path_known(str(r["entry_api"]), known)]
+    assert not broken, f"动作声明了不存在的入口接口：{broken}"

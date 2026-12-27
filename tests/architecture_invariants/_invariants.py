@@ -38,6 +38,46 @@ GATE_KEYS = (
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 MIGRATION_RE = re.compile(r"^\d{3}_[a-z0-9_]+$")
 
+# 流程编排门禁口径（与 workflowRegistry.evaluateWorkflowGate 一致）
+WORKFLOW_GATE_KEYS = (
+    "definition-shape", "module-known", "actions-registered",
+    "guardrails-present", "guardrail-order", "permissions-registered",
+)
+
+# 核心业务约束：任何租户流程都不能绕过的底线动作（按模块）
+CORE_MANDATORY = {
+    "purchase": {"inventory.receive", "inventory.post", "finance.create_payable"},
+    "sale": {"inventory.post", "finance.create_receivable"},
+}
+
+CP_WORKFLOW_TABLES = ("cp_actions", "cp_workflow_versions", "cp_workflow_bindings")
+
+_GUARDRAIL_BLOCK_RE = re.compile(r"^\s{2}(\w+):\s*\{", re.M)
+_MANDATORY_RE = re.compile(r"mandatory:\s*\[([^\]]*)\]", re.S)
+
+
+def workflow_guardrails() -> dict[str, set[str]]:
+    """从 workflowRegistry.ts 源码解析 guardrails，避免测试与实现各写一份口径。"""
+    source = read(POLICY / "workflowRegistry.ts")
+    out: dict[str, set[str]] = {}
+    for match in _GUARDRAIL_BLOCK_RE.finditer(source):
+        module = match.group(1)
+        if module in ("mandatory", "order"):
+            continue
+        block = source[match.end(): match.end() + 800]
+        mandatory = _MANDATORY_RE.search(block)
+        if not mandatory:
+            continue
+        out[module] = set(re.findall(r"'([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)'", mandatory.group(1)))
+    return out
+
+
+def migration_seed_actions() -> set[str]:
+    """迁移 005 里播种的原子能力码。"""
+    source = read(BACKEND / "db" / "migrate.js")
+    return set(re.findall(r"'((?:[a-z]+)\.[a-z_]+)','", source))
+
+
 _SQL_KEYWORD_RE = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE)\b", re.I)
 _TABLE_RE = re.compile(r'\b(?:FROM|JOIN|INTO|UPDATE)\s+"([A-Za-z_][A-Za-z0-9_]*)"', re.I)
 _BACKTICK_RE = re.compile(r"`([^`]*)`", re.S)
