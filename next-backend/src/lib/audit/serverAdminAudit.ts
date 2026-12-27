@@ -35,6 +35,10 @@ export const ADMIN_AUDIT_ACTIONS = {
   DB_CONFIG_TEST: 'ops.db_config.test',
   DB_CONFIG_SAVE: 'ops.db_config.save',
   DB_CONFIG_RESET: 'ops.db_config.reset',
+  CAPABILITY_DECLARE: 'ops.capability.declare',
+  CAPABILITY_PUBLISH: 'ops.capability.publish',
+  CAPABILITY_ACTIVATE: 'ops.capability.activate',
+  FRONTEND_REGISTRY_REPORT: 'ops.frontend.registry',
 } as const;
 
 const MAX_ACTION = 64;

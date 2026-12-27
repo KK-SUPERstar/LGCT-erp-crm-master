@@ -238,6 +238,10 @@ const ACTION_LABELS: Record<string, string> = {
   'ops.db_config.test': '数据库连接测试',
   'ops.db_config.save': '数据库配置保存',
   'ops.db_config.reset': '恢复默认数据库配置',
+  'ops.capability.declare': '能力版本声明',
+  'ops.capability.publish': '能力版本发布',
+  'ops.capability.activate': '能力租户启停',
+  'ops.frontend.registry': '前端能力上报',
 };
 
 function InfoCard({ title, children }: { title: string; children: ReactNode }) {
@@ -379,6 +383,138 @@ function AuditTable({ items, loading }: { items: AuditItem[]; loading: boolean }
   );
 }
 
+type GateCheck = { key: string; label: string; detail: string; passed: boolean };
+type CapabilityActivation = { id: string; tenantId: string; enabled: boolean; activatedAt: string };
+type CapabilityVersion = {
+  id: string;
+  version: string;
+  gatePassed: boolean;
+  gate: GateCheck[] | null;
+  published: boolean;
+  publishedAt: string | null;
+  activations: CapabilityActivation[];
+};
+type CapabilityItem = {
+  id: string;
+  code: string;
+  name: string;
+  kind: string;
+  status: string;
+  updatedAt: string;
+  versions: CapabilityVersion[];
+};
+type CapabilityData = {
+  backendVersion: string;
+  frontend: { appVersion: string; components: string[]; reportedAt: string } | null;
+  items: CapabilityItem[];
+};
+
+function CapabilityPanel({
+  data,
+  loading,
+  error,
+}: {
+  data: CapabilityData | null;
+  loading: boolean;
+  error: string;
+}) {
+  const items = data?.items || [];
+  const failed = (version: CapabilityVersion) =>
+    (version.gate || []).filter((check) => !check.passed);
+
+  return (
+    <section style={styles.auditCard}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+        <div style={styles.infoTitle}>能力注册中心（发布门禁）</div>
+        <div style={{ ...styles.key, fontSize: 12 }}>
+          后端 {data?.backendVersion || '—'} · 前端{' '}
+          {data?.frontend ? data.frontend.appVersion : '未上报'}
+        </div>
+      </div>
+
+      {error && <div style={styles.error}>{error}</div>}
+
+      <div style={styles.tableWrap}>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>能力</th>
+              <th style={styles.th}>版本</th>
+              <th style={styles.th}>状态</th>
+              <th style={styles.th}>门禁</th>
+              <th style={styles.th}>已启用租户</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr>
+                <td style={styles.td} colSpan={5}>
+                  {loading ? '加载中…' : '暂无登记能力（未有任何能力声明）'}
+                </td>
+              </tr>
+            ) : (
+              items.flatMap((item) =>
+                (item.versions.length ? item.versions : [null]).map((version, index) => {
+                  const blocked = version ? failed(version) : [];
+                  return (
+                    <tr key={`${item.id}-${version?.id || 'empty'}`}>
+                      <td style={styles.td}>
+                        {index === 0 && (
+                          <>
+                            <div style={{ fontWeight: 700 }}>{item.name}</div>
+                            <div style={{ ...styles.key, fontSize: 12, ...styles.mono }}>{item.code}</div>
+                          </>
+                        )}
+                      </td>
+                      <td style={{ ...styles.td, ...styles.mono }}>{version?.version || '—'}</td>
+                      <td style={styles.td}>
+                        {!version ? (
+                          '—'
+                        ) : version.published ? (
+                          <span style={styles.successPill}>已发布</span>
+                        ) : (
+                          <span style={styles.failurePill}>草稿</span>
+                        )}
+                      </td>
+                      <td style={styles.td}>
+                        {!version ? (
+                          '—'
+                        ) : version.gatePassed ? (
+                          <span style={styles.successPill}>通过 7 项</span>
+                        ) : (
+                          <>
+                            <span style={styles.failurePill}>未通过</span>
+                            <div style={{ ...styles.key, fontSize: 12, marginTop: 4 }}>
+                              {blocked.map((check) => `${check.label}：${check.detail}`).join('；')}
+                            </div>
+                          </>
+                        )}
+                      </td>
+                      <td style={styles.td}>
+                        {version?.activations.length
+                          ? version.activations
+                              .map((activation) => `${activation.tenantId}${activation.enabled ? '' : '（停用）'}`)
+                              .join('、')
+                          : '—'}
+                      </td>
+                    </tr>
+                  );
+                })
+              )
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {data?.frontend && (
+        <div style={{ ...styles.key, fontSize: 12, marginTop: 10, lineHeight: 1.6 }}>
+          前端已注册 {data.frontend.components.length} 个组件 · 上报时间 {formatDateTime(data.frontend.reportedAt)}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function OpsAdminPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -390,6 +526,9 @@ export default function OpsAdminPage() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [metrics, setMetrics] = useState<MetricsData | null>(null);
+  const [capabilities, setCapabilities] = useState<CapabilityData | null>(null);
+  const [capabilityLoading, setCapabilityLoading] = useState(false);
+  const [capabilityError, setCapabilityError] = useState('');
 
   const loadConfig = useCallback(async (accessToken: string) => {
     const res = await fetch('/api/server-admin/config', {
@@ -458,6 +597,33 @@ export default function OpsAdminPage() {
     }
   }, []);
 
+  const loadCapabilities = useCallback(async (accessToken: string) => {
+    setCapabilityLoading(true);
+    setCapabilityError('');
+    try {
+      const res = await fetch('/api/server-admin/capabilities', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        setToken('');
+        setData(null);
+        setCapabilities(null);
+        throw new Error('登录已过期，请重新验证');
+      }
+      if (!res.ok || body?.success === false) {
+        throw new Error(body?.message || `读取能力注册失败（HTTP ${res.status}）`);
+      }
+      setCapabilities((body.result || null) as CapabilityData | null);
+    } catch (err: any) {
+      setCapabilities(null);
+      setCapabilityError(err?.message || '读取能力注册失败');
+    } finally {
+      setCapabilityLoading(false);
+    }
+  }, []);
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (loading) return;
@@ -477,7 +643,7 @@ export default function OpsAdminPage() {
       setToken(accessToken);
       await loadConfig(accessToken);
       setPassword('');
-      await Promise.all([loadAudit(accessToken), loadMetrics(accessToken)]);
+      await Promise.all([loadAudit(accessToken), loadMetrics(accessToken), loadCapabilities(accessToken)]);
     } catch (err: any) {
       setToken('');
       setData(null);
@@ -493,7 +659,7 @@ export default function OpsAdminPage() {
     setError('');
     try {
       await loadConfig(token);
-      await Promise.all([loadAudit(token), loadMetrics(token)]);
+      await Promise.all([loadAudit(token), loadMetrics(token), loadCapabilities(token)]);
     } catch (err: any) {
       setError(err?.message || '刷新失败');
     } finally {
@@ -507,6 +673,8 @@ export default function OpsAdminPage() {
     setAuditItems([]);
     setAuditError('');
     setMetrics(null);
+    setCapabilities(null);
+    setCapabilityError('');
     setPassword('');
     setError('');
   };
@@ -615,6 +783,12 @@ export default function OpsAdminPage() {
 
               {auditError && <div style={styles.error}>{auditError}</div>}
               <AuditTable items={auditItems} loading={auditLoading} />
+
+              <CapabilityPanel
+                data={capabilities}
+                loading={capabilityLoading}
+                error={capabilityError}
+              />
 
               <div style={styles.notice}>
                 当前为控制平面第一阶段：独立登录、健康检查、只读运行状态与运维审计。数据库连接测试、保存和恢复操作复用既有

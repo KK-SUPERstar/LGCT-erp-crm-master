@@ -204,6 +204,58 @@ const MIGRATIONS = [
        ON "server_admin_audit_logs" ("actor_email", "created_at" DESC)`,
     ],
   },
+  {
+    version: '004_capability_registry',
+    label: '能力注册中心：能力、版本契约、前端注册、租户启用',
+    sqls: [
+      `CREATE TABLE IF NOT EXISTS "cp_capabilities" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "code" VARCHAR(128) NOT NULL UNIQUE,
+        "name" VARCHAR(128) NOT NULL,
+        "kind" VARCHAR(32) NOT NULL DEFAULT 'policy_pack',
+        "description" VARCHAR(512) NOT NULL DEFAULT '',
+        "status" VARCHAR(16) NOT NULL DEFAULT 'draft',
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS "cp_capability_versions" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "capability_id" VARCHAR(64) NOT NULL REFERENCES "cp_capabilities" ("_id") ON DELETE CASCADE,
+        "version" VARCHAR(32) NOT NULL,
+        "contract" JSONB NOT NULL,
+        "gate_passed" BOOLEAN NOT NULL DEFAULT false,
+        "gate_result" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "published_at" TIMESTAMPTZ,
+        "created_by" VARCHAR(128),
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "uq_cp_capability_version" UNIQUE ("capability_id", "version")
+      )`,
+      `CREATE TABLE IF NOT EXISTS "cp_frontend_registries" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "app_version" VARCHAR(32) NOT NULL,
+        "components" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "reporter" VARCHAR(128),
+        "reported_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS "cp_capability_activations" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "capability_version_id" VARCHAR(64) NOT NULL
+          REFERENCES "cp_capability_versions" ("_id") ON DELETE CASCADE,
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'active',
+        "activated_by" VARCHAR(128),
+        "activated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "note" VARCHAR(512),
+        CONSTRAINT "uq_cp_activation_tenant" UNIQUE ("capability_version_id", "tenant_id")
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_cp_versions_capability"
+       ON "cp_capability_versions" ("capability_id", "created_at" DESC)`,
+      `CREATE INDEX IF NOT EXISTS "idx_cp_activations_tenant"
+       ON "cp_capability_activations" ("tenant_id", "status")`,
+      `CREATE INDEX IF NOT EXISTS "idx_cp_frontend_reported"
+       ON "cp_frontend_registries" ("reported_at" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================
