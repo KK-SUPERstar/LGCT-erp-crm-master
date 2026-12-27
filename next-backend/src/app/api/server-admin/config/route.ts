@@ -14,6 +14,10 @@ import {
   getConfigPool,
   saveRuntimeConfigAndApply,
 } from '@/lib/db/pool';
+import {
+  ADMIN_AUDIT_ACTIONS,
+  recordServerAdminAudit,
+} from '@/lib/audit/serverAdminAudit';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,11 +80,32 @@ export async function POST(req: NextRequest) {
     const tested = await testDbConnection(next.endpoint);
     // 保存到 configPool 核心库的 systemconfigs + 热切换业务池
     await saveRuntimeConfigAndApply(next);
+    const endpoint = publicEndpoint(next.endpoint);
+    await recordServerAdminAudit(req, {
+      action: ADMIN_AUDIT_ACTIONS.DB_CONFIG_SAVE,
+      status: 'success',
+      actor: admin,
+      message: '数据库运行配置已保存并热切换',
+      metadata: {
+        host: endpoint.host,
+        port: endpoint.port,
+        database: endpoint.database,
+        user: endpoint.user,
+        ssl: endpoint.ssl,
+        max: next.pool.max,
+      },
+    });
     return ok(
       { ...configView(), poolStatus: await safePoolStatus(), test: tested },
       `数据库连接已保存并生效：${next.endpoint.host}:${next.endpoint.port}/${next.endpoint.database}`
     );
   } catch (err: any) {
+    await recordServerAdminAudit(req, {
+      action: ADMIN_AUDIT_ACTIONS.DB_CONFIG_SAVE,
+      status: 'failure',
+      actor: admin,
+      message: err?.message || '保存数据库配置失败',
+    });
     return fail(err?.message || '保存数据库配置失败', err?.status || 500);
   }
 }

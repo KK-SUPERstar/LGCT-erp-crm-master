@@ -178,6 +178,32 @@ const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS "idx_payments_tenant" ON "payments" ("tenant_id", "sale")`,
     ],
   },
+  {
+    version: '003_server_admin_audit',
+    label: '独立服务器运维操作审计表',
+    sqls: [
+      `CREATE TABLE IF NOT EXISTS "server_admin_audit_logs" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "action" VARCHAR(64) NOT NULL,
+        "status" VARCHAR(16) NOT NULL,
+        "actor_id" VARCHAR(128),
+        "actor_name" VARCHAR(128),
+        "actor_email" VARCHAR(256),
+        "actor_via" VARCHAR(16),
+        "ip" VARCHAR(64),
+        "user_agent" VARCHAR(512),
+        "message" VARCHAR(1024),
+        "metadata" JSONB NOT NULL DEFAULT '{}'::jsonb
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_server_admin_audit_created"
+       ON "server_admin_audit_logs" ("created_at" DESC)`,
+      `CREATE INDEX IF NOT EXISTS "idx_server_admin_audit_action"
+       ON "server_admin_audit_logs" ("action", "created_at" DESC)`,
+      `CREATE INDEX IF NOT EXISTS "idx_server_admin_audit_actor"
+       ON "server_admin_audit_logs" ("actor_email", "created_at" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

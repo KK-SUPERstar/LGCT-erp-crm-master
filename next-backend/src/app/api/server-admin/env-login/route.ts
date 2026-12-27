@@ -2,6 +2,10 @@ import { NextRequest } from 'next/server';
 import { loginServerAdminEnvOnly } from '@/lib/auth/serverAdmin';
 import { ok, fail } from '@/lib/http/response';
 import { clientIp, rateLimit } from '@/lib/http/rateLimit';
+import {
+  ADMIN_AUDIT_ACTIONS,
+  recordServerAdminAudit,
+} from '@/lib/audit/serverAdminAudit';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,10 +42,22 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await loginServerAdminEnvOnly(body?.username, body?.password);
+    await recordServerAdminAudit(req, {
+      action: ADMIN_AUDIT_ACTIONS.LOGIN_SUCCESS,
+      status: 'success',
+      actor: result.identity,
+      message: '运维管理员通过环境变量凭据登录',
+    });
     const res = ok(result, '运维管理员登录成功');
     res.headers.set('Cache-Control', 'no-store');
     return res;
   } catch (err: any) {
+    await recordServerAdminAudit(req, {
+      action: ADMIN_AUDIT_ACTIONS.LOGIN_FAILURE,
+      status: 'failure',
+      actor: { email: account || null, via: 'env' },
+      message: err?.message || '运维管理员登录失败',
+    });
     return fail(err?.message || '运维管理员登录失败', err?.status || 500);
   }
 }

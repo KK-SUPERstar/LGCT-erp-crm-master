@@ -6,6 +6,7 @@ session-owner-backup*.json
 
 # 本地会话、日志与临时文件
 *.log
+**/logs/
 nul
 
 # 构建产物与依赖

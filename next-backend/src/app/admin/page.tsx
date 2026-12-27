@@ -27,6 +27,18 @@ type ConfigData = {
   admin?: Identity;
 };
 
+type AuditItem = {
+  _id: string;
+  created_at: string;
+  action: string;
+  status: 'success' | 'failure' | string;
+  actor_name?: string | null;
+  actor_email?: string | null;
+  actor_via?: string | null;
+  ip?: string | null;
+  message?: string | null;
+};
+
 const styles = {
   page: { minHeight: '100vh', padding: '32px 20px' },
   shell: { width: 'min(960px, 100%)', margin: '0 auto' },
@@ -106,6 +118,47 @@ const styles = {
     fontWeight: 800,
   },
   mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' },
+  auditCard: {
+    marginTop: 14,
+    border: '1px solid #e3e8f0',
+    borderRadius: 14,
+    padding: 18,
+    background: '#fbfcfe',
+  },
+  tableWrap: { overflowX: 'auto' as const, marginTop: 10 },
+  table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: 13, minWidth: 760 },
+  th: {
+    textAlign: 'left' as const,
+    color: '#667085',
+    fontWeight: 800,
+    padding: '9px 10px',
+    borderBottom: '1px solid #e3e8f0',
+    whiteSpace: 'nowrap' as const,
+  },
+  td: {
+    padding: '10px',
+    borderBottom: '1px solid #eef1f6',
+    verticalAlign: 'top' as const,
+    color: '#1d2939',
+  },
+  successPill: {
+    display: 'inline-flex',
+    borderRadius: 999,
+    padding: '2px 8px',
+    background: '#ecfdf3',
+    color: '#027a48',
+    fontWeight: 800,
+    fontSize: 12,
+  },
+  failurePill: {
+    display: 'inline-flex',
+    borderRadius: 999,
+    padding: '2px 8px',
+    background: '#fff1f0',
+    color: '#b42318',
+    fontWeight: 800,
+    fontSize: 12,
+  },
 };
 
 function formatUptime(sec?: number) {
@@ -118,6 +171,21 @@ function formatUptime(sec?: number) {
   if (hours > 0) return `${hours} 小时 ${minutes} 分`;
   return `${minutes} 分钟`;
 }
+
+function formatDateTime(value?: string) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  'ops.login.success': '运维登录成功',
+  'ops.login.failure': '运维登录失败',
+  'ops.db_config.test': '数据库连接测试',
+  'ops.db_config.save': '数据库配置保存',
+  'ops.db_config.reset': '恢复默认数据库配置',
+};
 
 function InfoCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -137,6 +205,67 @@ function Row({ label, value, mono = false }: { label: string; value: ReactNode; 
   );
 }
 
+function AuditTable({ items, loading }: { items: AuditItem[]; loading: boolean }) {
+  return (
+    <section style={styles.auditCard}>
+      <div style={styles.infoTitle}>最近运维审计</div>
+      <div style={styles.tableWrap}>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>时间</th>
+              <th style={styles.th}>事件</th>
+              <th style={styles.th}>操作者</th>
+              <th style={styles.th}>来源 IP</th>
+              <th style={styles.th}>结果</th>
+              <th style={styles.th}>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr>
+                <td style={styles.td} colSpan={6}>
+                  {loading ? '加载中…' : '暂无审计记录'}
+                </td>
+              </tr>
+            ) : (
+              items.map((item) => (
+                <tr key={item._id}>
+                  <td style={{ ...styles.td, whiteSpace: 'nowrap' }}>
+                    {formatDateTime(item.created_at)}
+                  </td>
+                  <td style={styles.td}>
+                    <div style={{ fontWeight: 700 }}>
+                      {ACTION_LABELS[item.action] || item.action}
+                    </div>
+                    <div style={{ ...styles.key, fontSize: 12, marginTop: 2 }}>{item.action}</div>
+                  </td>
+                  <td style={styles.td}>
+                    <div>{item.actor_name || item.actor_email || '未知'}</div>
+                    {item.actor_email && item.actor_name && (
+                      <div style={{ ...styles.key, fontSize: 12 }}>{item.actor_email}</div>
+                    )}
+                    {item.actor_via && (
+                      <div style={{ ...styles.key, fontSize: 12 }}>来源：{item.actor_via}</div>
+                    )}
+                  </td>
+                  <td style={{ ...styles.td, ...styles.mono }}>{item.ip || '—'}</td>
+                  <td style={styles.td}>
+                    <span style={item.status === 'success' ? styles.successPill : styles.failurePill}>
+                      {item.status === 'success' ? '成功' : '失败'}
+                    </span>
+                  </td>
+                  <td style={styles.td}>{item.message || '—'}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export default function OpsAdminPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -144,6 +273,9 @@ export default function OpsAdminPage() {
   const [error, setError] = useState('');
   const [token, setToken] = useState('');
   const [data, setData] = useState<ConfigData | null>(null);
+  const [auditItems, setAuditItems] = useState<AuditItem[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
 
   const loadConfig = useCallback(async (accessToken: string) => {
     const res = await fetch('/api/server-admin/config', {
@@ -160,6 +292,33 @@ export default function OpsAdminPage() {
       throw new Error(body?.message || `读取服务状态失败（HTTP ${res.status}）`);
     }
     setData((body.result || {}) as ConfigData);
+  }, []);
+
+  const loadAudit = useCallback(async (accessToken: string) => {
+    setAuditLoading(true);
+    setAuditError('');
+    try {
+      const res = await fetch('/api/server-admin/audit?limit=50', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        setToken('');
+        setData(null);
+        setAuditItems([]);
+        throw new Error('登录已过期，请重新验证');
+      }
+      if (!res.ok || body?.success === false) {
+        throw new Error(body?.message || `读取审计记录失败（HTTP ${res.status}）`);
+      }
+      setAuditItems((body.result?.items || []) as AuditItem[]);
+    } catch (err: any) {
+      setAuditItems([]);
+      setAuditError(err?.message || '读取审计记录失败');
+    } finally {
+      setAuditLoading(false);
+    }
   }, []);
 
   const onSubmit = async (event: FormEvent) => {
@@ -181,6 +340,7 @@ export default function OpsAdminPage() {
       setToken(accessToken);
       await loadConfig(accessToken);
       setPassword('');
+      await loadAudit(accessToken);
     } catch (err: any) {
       setToken('');
       setData(null);
@@ -196,6 +356,7 @@ export default function OpsAdminPage() {
     setError('');
     try {
       await loadConfig(token);
+      await loadAudit(token);
     } catch (err: any) {
       setError(err?.message || '刷新失败');
     } finally {
@@ -206,6 +367,8 @@ export default function OpsAdminPage() {
   const logout = () => {
     setToken('');
     setData(null);
+    setAuditItems([]);
+    setAuditError('');
     setPassword('');
     setError('');
   };
@@ -310,9 +473,12 @@ export default function OpsAdminPage() {
                 </InfoCard>
               </div>
 
+              {auditError && <div style={styles.error}>{auditError}</div>}
+              <AuditTable items={auditItems} loading={auditLoading} />
+
               <div style={styles.notice}>
-                当前为控制平面第一阶段：独立登录、健康检查与只读运行状态。数据库备份配置、连接测试和恢复操作继续复用既有
-                <code> /api/server-admin/*</code> 受控接口，后续按运维模块逐步接入。
+                当前为控制平面第一阶段：独立登录、健康检查、只读运行状态与运维审计。数据库连接测试、保存和恢复操作复用既有
+                <code> /api/server-admin/*</code> 受控接口，并记录成功/失败审计；备份恢复等高危操作将在后续切片接入二次确认与审计。
               </div>
             </>
           )}
