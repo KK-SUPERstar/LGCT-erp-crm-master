@@ -39,6 +39,29 @@ type AuditItem = {
   message?: string | null;
 };
 
+type MetricsData = {
+  collectedAt: string;
+  host: { hostname: string; platform: string; arch: string; uptimeSec: number };
+  cpu: { model: string; cores: number; usagePercent: number };
+  memory: { totalBytes: number; freeBytes: number; usedBytes: number; usedPercent: number };
+  disk: {
+    path: string;
+    totalBytes: number;
+    freeBytes: number;
+    availableBytes: number;
+    usedBytes: number;
+    usedPercent: number;
+  } | null;
+  process: {
+    pid: number;
+    node: string;
+    uptimeSec: number;
+    rssBytes: number;
+    heapUsedBytes: number;
+    heapTotalBytes: number;
+  };
+};
+
 const styles = {
   page: { minHeight: '100vh', padding: '32px 20px' },
   shell: { width: 'min(960px, 100%)', margin: '0 auto' },
@@ -159,6 +182,28 @@ const styles = {
     fontWeight: 800,
     fontSize: 12,
   },
+  metricGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+    gap: 12,
+    marginBottom: 14,
+  },
+  metricCard: {
+    border: '1px solid #e3e8f0',
+    borderRadius: 14,
+    padding: 16,
+    background: '#fbfcfe',
+  },
+  metricLabel: { fontSize: 12, color: '#667085', fontWeight: 800, marginBottom: 8 },
+  metricValue: { fontSize: 22, fontWeight: 850, color: '#101828', lineHeight: 1.2 },
+  metricHint: { fontSize: 12, color: '#667085', marginTop: 7, lineHeight: 1.5, wordBreak: 'break-all' as const },
+  progressTrack: { height: 8, borderRadius: 999, background: '#e9eef6', overflow: 'hidden', marginTop: 10 },
+  progressBar: (percent: number) => ({
+    height: '100%',
+    width: `${Math.max(0, Math.min(100, percent))}%`,
+    background: percent >= 90 ? '#d92d20' : percent >= 75 ? '#f79009' : '#0b5fff',
+    borderRadius: 999,
+  }),
 };
 
 function formatUptime(sec?: number) {
@@ -177,6 +222,14 @@ function formatDateTime(value?: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+function formatBytes(bytes?: number | null) {
+  const value = Number(bytes || 0);
+  if (!value) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)));
+  return `${(value / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -201,6 +254,66 @@ function Row({ label, value, mono = false }: { label: string; value: ReactNode; 
     <div style={styles.row}>
       <span style={styles.key}>{label}</span>
       <span style={{ ...styles.value, ...(mono ? styles.mono : {}) }}>{value || '—'}</span>
+    </div>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  hint,
+  percent,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  percent?: number;
+}) {
+  return (
+    <section style={styles.metricCard}>
+      <div style={styles.metricLabel}>{label}</div>
+      <div style={styles.metricValue}>{value}</div>
+      {typeof percent === 'number' && (
+        <div style={styles.progressTrack}>
+          <div style={styles.progressBar(percent)} />
+        </div>
+      )}
+      {hint && <div style={styles.metricHint}>{hint}</div>}
+    </section>
+  );
+}
+
+function MetricsGrid({ metrics }: { metrics: MetricsData | null }) {
+  if (!metrics) return null;
+  return (
+    <div style={styles.metricGrid}>
+      <MetricCard
+        label="CPU"
+        value={`${metrics.cpu.usagePercent}%`}
+        percent={metrics.cpu.usagePercent}
+        hint={`${metrics.cpu.cores} 核 · ${metrics.cpu.model}`}
+      />
+      <MetricCard
+        label="内存"
+        value={`${metrics.memory.usedPercent}%`}
+        percent={metrics.memory.usedPercent}
+        hint={`${formatBytes(metrics.memory.usedBytes)} / ${formatBytes(metrics.memory.totalBytes)}`}
+      />
+      <MetricCard
+        label="磁盘（服务目录）"
+        value={metrics.disk ? `${metrics.disk.usedPercent}%` : '不可用'}
+        percent={metrics.disk?.usedPercent}
+        hint={
+          metrics.disk
+            ? `${formatBytes(metrics.disk.usedBytes)} / ${formatBytes(metrics.disk.totalBytes)} · 可用 ${formatBytes(metrics.disk.availableBytes)}`
+            : '当前运行环境未提供文件系统统计'
+        }
+      />
+      <MetricCard
+        label="Node 进程"
+        value={formatBytes(metrics.process.rssBytes)}
+        hint={`PID ${metrics.process.pid} · ${metrics.process.node} · 运行 ${formatUptime(metrics.process.uptimeSec)}`}
+      />
     </div>
   );
 }
@@ -276,6 +389,7 @@ export default function OpsAdminPage() {
   const [auditItems, setAuditItems] = useState<AuditItem[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
+  const [metrics, setMetrics] = useState<MetricsData | null>(null);
 
   const loadConfig = useCallback(async (accessToken: string) => {
     const res = await fetch('/api/server-admin/config', {
@@ -321,6 +435,29 @@ export default function OpsAdminPage() {
     }
   }, []);
 
+  const loadMetrics = useCallback(async (accessToken: string) => {
+    try {
+      const res = await fetch('/api/server-admin/metrics', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+      const body = await res.json().catch(() => null);
+      if (res.status === 401) {
+        setToken('');
+        setData(null);
+        setAuditItems([]);
+        setMetrics(null);
+        return;
+      }
+      if (!res.ok || body?.success === false) {
+        throw new Error(body?.message || '读取运行指标失败');
+      }
+      setMetrics((body.result || null) as MetricsData | null);
+    } catch {
+      setMetrics(null);
+    }
+  }, []);
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (loading) return;
@@ -340,7 +477,7 @@ export default function OpsAdminPage() {
       setToken(accessToken);
       await loadConfig(accessToken);
       setPassword('');
-      await loadAudit(accessToken);
+      await Promise.all([loadAudit(accessToken), loadMetrics(accessToken)]);
     } catch (err: any) {
       setToken('');
       setData(null);
@@ -356,7 +493,7 @@ export default function OpsAdminPage() {
     setError('');
     try {
       await loadConfig(token);
-      await loadAudit(token);
+      await Promise.all([loadAudit(token), loadMetrics(token)]);
     } catch (err: any) {
       setError(err?.message || '刷新失败');
     } finally {
@@ -369,6 +506,7 @@ export default function OpsAdminPage() {
     setData(null);
     setAuditItems([]);
     setAuditError('');
+    setMetrics(null);
     setPassword('');
     setError('');
   };
@@ -437,6 +575,8 @@ export default function OpsAdminPage() {
                 </button>
               </div>
               {error && <div style={styles.error}>{error}</div>}
+
+              <MetricsGrid metrics={metrics} />
 
               <div style={styles.grid}>
                 <InfoCard title="认证身份">
