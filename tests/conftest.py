@@ -15,11 +15,16 @@ pytest 公共夹具。
 from __future__ import annotations
 
 import os
+import sys
 import uuid
+from pathlib import Path
 from typing import Iterator
 
 import httpx
 import pytest
+
+# 架构不变量测试共用 tools 模块（tests/architecture_invariants/_invariants.py）
+sys.path.insert(0, str(Path(__file__).resolve().parent / "architecture_invariants"))
 
 BASE_URL = os.environ.get("ERP_BASE_URL", "http://127.0.0.1:8890").rstrip("/")
 EMAIL = os.environ.get("ERP_EMAIL", "")
@@ -97,6 +102,18 @@ def db_cursor(db):
     cur = db.cursor()
     yield cur
     cur.close()
+
+
+@pytest.fixture(scope="session")
+def cp_db(db):
+    """控制平面表就绪的连接：迁移未应用时 skip，而不是把不变量测试判红。"""
+    import _invariants  # noqa: WPS433
+
+    missing = _invariants.missing_cp_tables(db)
+    if missing:
+        pytest.skip(f"控制平面表未创建（{', '.join(missing)}），先跑 npm run db:migrate")
+    return db
+
 
 
 def unique(prefix: str) -> str:
