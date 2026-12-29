@@ -124,6 +124,7 @@ export default function SaleCreatePage() {
   const [warehouse, setWarehouse] = useState('default');
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [reserveStock, setReserveStock] = useState(false);
+  const [asDraft, setAsDraft] = useState(false);
   const [creditApproved, setCreditApproved] = useState(false);
   const [creditApprovalReason, setCreditApprovalReason] = useState('');
   const [priority, setPriority] = useState('0');
@@ -255,9 +256,10 @@ export default function SaleCreatePage() {
         creditApproved: creditApproved || undefined,
         creditApprovalReason: creditApprovalReason.trim() || undefined,
         priority: Number(priority) || 0,
+        asDraft: asDraft || undefined,
         date: date ? new Date(date).toISOString() : new Date().toISOString(),
       });
-      toast.success('销售单创建成功，提交财务审核');
+      toast.success(asDraft ? '销售草稿已创建，价格审核通过后即可确认' : '销售单创建成功，提交财务审核');
       router.push('/sale');
     } catch (e: any) {
       // 用封装后的错误对象，显示后端真实原因（如库存不足的具体商品），而非 "Request failed with status code 500"
@@ -336,6 +338,18 @@ export default function SaleCreatePage() {
                 />
                 <Label htmlFor="credit-approval" className="text-cn-sm text-ink-2">
                   信用特批：超客户信用额度下单（需填写理由，留痕审批）
+                </Label>
+              </div>
+              <div className="flex items-center gap-2 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  id="as-draft"
+                  checked={asDraft}
+                  onChange={(e) => setAsDraft(e.target.checked)}
+                  className="h-4 w-4 rounded border-line accent-ink"
+                />
+                <Label htmlFor="as-draft" className="text-cn-sm text-ink-2">
+                  创建为草稿：价格审核通过后，在订单列表点「确认」转正式销售单
                 </Label>
               </div>
               {creditApproved && (

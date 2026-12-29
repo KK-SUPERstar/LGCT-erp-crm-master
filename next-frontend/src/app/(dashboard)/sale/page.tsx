@@ -33,6 +33,7 @@ function deriveStage(r: any): {
   progress: number;
 } {
   if (r.status === 'cancelled') return { key: 'cancelled', text: '已取消', tone: 'bad', progress: 0 };
+  if (r.status === 'draft') return { key: 'draft', text: '草稿', tone: 'neutral', progress: 0 };
   const audit = r.priceAuditStatus || 'pending';
   if (audit === 'pending') return { key: 'pending', text: '待审核', tone: 'warn', progress: 0 };
   if (audit === 'rejected') return { key: 'rejected', text: '已驳回', tone: 'bad', progress: 0 };
@@ -122,6 +123,16 @@ export default function SaleListPage() {
       load();
     } catch (e: any) {
       toast.error(e?.message || '作废失败');
+    }
+  };
+
+  const handleConfirm = async (id: string) => {
+    try {
+      await http.patch(`sale/confirm/${id}`);
+      toast.success('销售单已确认');
+      load();
+    } catch (e: any) {
+      toast.error(e?.message || '确认失败');
     }
   };
 
@@ -241,7 +252,10 @@ export default function SaleListPage() {
       render: (r) => (
         <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <ActionLink onClick={() => router.push(`/sale/print/${r._id}`)}>详情</ActionLink>
-          {r.paymentStatus !== 'paid' && <ActionLink tone="primary" onClick={() => openPay(r)}>收款</ActionLink>}
+          {r.status === 'draft' && (r.priceAuditStatus || 'pending') === 'approved' && (
+            <ActionLink tone="primary" onClick={() => handleConfirm(r._id)}>确认</ActionLink>
+          )}
+          {r.status !== 'draft' && r.paymentStatus !== 'paid' && <ActionLink tone="primary" onClick={() => openPay(r)}>收款</ActionLink>}
           {r.status !== 'cancelled' && (
             <>
               <ActionLink tone="danger" onClick={() => handleCancel(r._id)}>作废</ActionLink>

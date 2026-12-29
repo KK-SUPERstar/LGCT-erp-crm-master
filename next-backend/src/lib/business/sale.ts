@@ -144,7 +144,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   if (creditLimit > 0) {
     const usedRow = await queryOne<any>(
       `SELECT COALESCE(SUM("totalAmount" - COALESCE("paidAmount",0) - COALESCE("returnDeducted",0)),0)::numeric(18,4) AS used
-       FROM "sales" WHERE "client" = $1 AND "removed" = false AND "tenant_id" = $2 AND "status" <> 'cancelled'`,
+       FROM "sales" WHERE "client" = $1 AND "removed" = false AND "tenant_id" = $2 AND "status" NOT IN ('cancelled','draft')`,
       [client, tenant]
     );
     const used = Number(usedRow?.used) || 0;
@@ -186,14 +186,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }));
       // 应收确认关卡：普通销售单默认 pending，需财务在台账确认后才能收款；
       // POS 即时收款（body.autoReceivableConfirm=true）建单即确认，否则收银会被卡住。
+      // 草稿单（CAP-GAP-024 sales.confirm_order）：不生成应收，确认通过价格审核后才转 confirmed。
       const autoConfirm = Boolean(body.autoReceivableConfirm);
-      const receivableStatus = autoConfirm ? 'confirmed' : 'pending';
+      const asDraft = Boolean(body.asDraft);
+      const receivableStatus = autoConfirm && !asDraft ? 'confirmed' : 'pending';
       // 信用特批留痕（CAP-GAP-023 sales.check_credit）：超限放行时写审批记录（审批入口），usedAmount 取本单前口径
       let usedAmountForApproval = 0;
       if (creditApproved) {
         const usedRow2 = await tx.query(
           `SELECT COALESCE(SUM("totalAmount" - COALESCE("paidAmount",0) - COALESCE("returnDeducted",0)),0)::numeric(18,4) AS used
-           FROM "sales" WHERE "client" = $1 AND "removed" = false AND "tenant_id" = $2 AND "status" <> 'cancelled'`,
+           FROM "sales" WHERE "client" = $1 AND "removed" = false AND "tenant_id" = $2 AND "status" NOT IN ('cancelled','draft')`,
           [client, tenant]
         );
         usedAmountForApproval = Number(usedRow2.rows[0]?.used) || 0;
@@ -201,12 +203,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       await tx.query(
         `INSERT INTO "sales"
          ("_id","removed","tenant_id","number","createdBy","client","date","dueDate","priority","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","currency","exchangeRate","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,0,'unpaid','[]'::jsonb,$13,$14,$15,'open',0,'confirmed',$16,'pending','pending',$17,$18,now(),now())`,
-        [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), dueDate, Math.max(0, Number(body.priority) || 0), JSON.stringify(itemsJson),
-         totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
-         autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
-         note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
-      );
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,0,'unpaid','[]'::jsonb,$13,$14,$15,'open',0,$16,$17,'pending','pending',$18,$19,now(),now())`,
+         [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), dueDate, Math.max(0, Number(body.priority) || 0), JSON.stringify(itemsJson),
+          totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
+          autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
+          asDraft ? 'draft' : 'confirmed', note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
+       );
 
       if (creditApproved) {
         await tx.query(
@@ -413,6 +415,41 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
   }
 }
 
+/** 销售单确认（CAP-GAP-024 sales.confirm_order）：draft → confirmed 确认守卫。
+ *  价格审核（priceAuditStatus='approved'）作为确认前置节点：未审价拒绝确认；
+ *  已确认幂等；已作废不能确认。确认后才进入应收/出库等后续环节。 */
+export async function confirm(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    return await withTransaction(async (tx) => {
+      const sale = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
+      const row = sale.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
+      if (row.status === 'confirmed') return ok(row, '该销售单已确认，无需重复操作');
+      if (row.status === 'cancelled') throw Object.assign(new Error('已作废的销售单不能确认'), { status: 400 });
+      if ((row.priceAuditStatus || 'pending') !== 'approved') {
+        throw Object.assign(new Error('价格审核未通过，不能确认销售单（请先完成价格审核）'), { status: 400 });
+      }
+      await tx.query(
+        `UPDATE "sales" SET "status" = 'confirmed', "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+        [id, tenant]
+      );
+      const updated = (await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      )).rows[0];
+      return ok(updated, '销售单已确认');
+    });
+  } catch (err: any) {
+    return fail(err.message || '确认失败', err.status || 500);
+  }
+}
+
 export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const params = qs(ctx.req);
   const from = params.from;
@@ -421,7 +458,7 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const dateVal = from ? [tenant, new Date(from)] : [tenant];
   const rows = await query(
     `SELECT "totalAmount", "totalCost", "grossProfit", "date", "paymentStatus", "status"
-     FROM "sales" WHERE "removed" = false AND "status" <> 'cancelled' AND "tenant_id" = $1 ${dateWhere} ORDER BY "date" DESC`,
+     FROM "sales" WHERE "removed" = false AND "status" NOT IN ('cancelled','draft') AND "tenant_id" = $1 ${dateWhere} ORDER BY "date" DESC`,
     dateVal
   );
   const revenueCents = sumCents(rows.map((r) => toCents(r.totalAmount)));
@@ -439,7 +476,7 @@ export async function receivables(ctx: Ctx): Promise<NextResponse> {
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const [sales, invoices] = await Promise.all([
     query(`SELECT * FROM "sales"
-           WHERE "removed" = false AND "status" <> 'cancelled' AND "tenant_id" = $1
+           WHERE "removed" = false AND "status" NOT IN ('cancelled','draft') AND "tenant_id" = $1
            ORDER BY "date" DESC`, [tenant]),
     query(`SELECT * FROM "invoices"
            WHERE "removed" = false AND "status" NOT IN ('cancelled','refunded') AND "tenant_id" = $1
@@ -497,7 +534,7 @@ export async function deliveryList(ctx: Ctx): Promise<NextResponse> {
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const rows = await query(
     `SELECT * FROM "sales"
-     WHERE "removed" = false AND "status" <> 'cancelled' AND "deliveryStatus" = 'pending' AND "tenant_id" = $1
+     WHERE "removed" = false AND "status" NOT IN ('cancelled','draft') AND "deliveryStatus" = 'pending' AND "tenant_id" = $1
      ORDER BY "date" DESC`,
     [tenant]
   );

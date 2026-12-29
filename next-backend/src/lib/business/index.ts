@@ -46,6 +46,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     settlements: sale.settlements,
     delivery: sale.delivery,
     cancel: sale.cancel,
+    confirm: sale.confirm,
     allocate: allocation.allocate,
     allocations: allocation.allocations,
   },
