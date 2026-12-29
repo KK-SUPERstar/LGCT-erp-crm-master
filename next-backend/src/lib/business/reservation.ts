@@ -44,8 +44,9 @@ async function availableForReserve(tx: any, tenant: string, product: string, war
 
 /** 释放预留并写审计（CAP-GAP-007）：type=expired（TTL 到期）或 cancelled（手动）。 */
 async function releaseWithAudit(tx: any, tenant: string, reservationId: string, type: 'expired' | 'cancelled', reason: string, releasedBy: string | null): Promise<void> {
+  // 注意：调用方可能已软删该行，quantity 列保留释放前数量，直接按 ID 读取
   const r = await tx.query(
-    `SELECT "quantity" FROM "reservations" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false`,
+    `SELECT "quantity" FROM "reservations" WHERE "_id" = $1 AND "tenant_id" = $2`,
     [reservationId, tenant]
   );
   const qty = Number(r.rows[0]?.quantity) || 0;
