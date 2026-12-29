@@ -214,6 +214,32 @@ export async function consumeInTx(tx: any, tenant: string, product: string, ware
   return { consumed, released };
 }
 
+/** 软预留确认转硬（CAP-GAP-010 allocation.reserve_soft）：软预留 → 硬预留（去掉 TTL，长期占用）。 */
+export async function convert(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    return await withTransaction(async (tx) => {
+      await expireSoft(tx, tenant);
+      const r = await tx.query(
+        `SELECT * FROM "reservations" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
+      const row = r.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该预留或已释放'), { status: 404 });
+      if (row.type !== 'soft') throw Object.assign(new Error('仅软预留可转硬预留'), { status: 400 });
+      await tx.query(
+        `UPDATE "reservations" SET "type" = 'hard', "expiresAt" = NULL, "updated" = now() WHERE "_id" = $1`,
+        [id]
+      );
+      const updated = await tx.query(`SELECT * FROM "reservations" WHERE "_id" = $1`, [id]);
+      return ok(updated.rows[0], '软预留已确认转硬预留（长期占用）');
+    });
+  } catch (err: any) {
+    return fail(err.message || '转硬失败', err.status || 500);
+  }
+}
+
 /** 手动触发释放过期软预留（CAP-GAP-007 allocation.release_expired）。 */
 export async function expire(ctx: Ctx): Promise<NextResponse> {
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);

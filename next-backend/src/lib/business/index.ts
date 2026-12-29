@@ -105,6 +105,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     create: reservation.create,
     cancel: reservation.cancel,
     list: reservation.list,
+    convert: reservation.convert,
     expire: reservation.expire,
     audits: reservation.audits,
   },

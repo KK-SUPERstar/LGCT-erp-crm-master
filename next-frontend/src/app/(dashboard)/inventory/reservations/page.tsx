@@ -97,6 +97,17 @@ export default function ReservationPage() {
     }
   };
 
+  const convertHard = async (id: string, name: string) => {
+    if (!window.confirm(`确定将软预留「${name}」确认转硬？转硬后长期占用直至出库消耗或释放。`)) return;
+    try {
+      await http.post(`reservation/convert/${id}`, {});
+      toast.success('软预留已确认转硬预留');
+      load();
+    } catch (e: any) {
+      toast.error(e?.message || '转硬失败');
+    }
+  };
+
   const releaseExpired = async () => {
     try {
       const res = await http.post('reservation/expire', {});
@@ -152,9 +163,16 @@ export default function ReservationPage() {
       key: 'actions',
       title: '操作',
       render: (r) => (
-        <Button variant="ghost" size="sm" onClick={() => release(r._id, `${r.productName || r.product} ×${r.quantity}`)}>
-          释放
-        </Button>
+        <div className="flex gap-1">
+          {r.type === 'soft' && (
+            <Button variant="ghost" size="sm" onClick={() => convertHard(r._id, `${r.productName || r.product} ×${r.quantity}`)}>
+              转硬
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => release(r._id, `${r.productName || r.product} ×${r.quantity}`)}>
+            释放
+          </Button>
+        </div>
       ),
     },
   ];
