@@ -32,6 +32,7 @@ interface Client {
   enabled?: boolean;
   assigned?: string;
   creditLimit?: number | string;
+  creditDays?: number | string;
   created?: string;
 }
 
@@ -52,7 +53,7 @@ export default function CustomerPage() {
 
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Client | null>(null);
-  const [form, setForm] = useState({ name: '', phone: '', email: '', country: '', address: '', enabled: true });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', country: '', address: '', enabled: true, creditDays: 30 });
   const [deleting, setDeleting] = useState<Client | null>(null);
 
   const load = useCallback(
@@ -87,7 +88,7 @@ export default function CustomerPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ name: '', phone: '', email: '', country: '', address: '', enabled: true });
+    setForm({ name: '', phone: '', email: '', country: '', address: '', enabled: true, creditDays: 30 });
     setOpen(true);
   };
 
@@ -100,6 +101,7 @@ export default function CustomerPage() {
       country: row.country || '',
       address: row.address || '',
       enabled: row.enabled !== false,
+      creditDays: Number(row.creditDays) > 0 ? Number(row.creditDays) : 30,
     });
     setOpen(true);
   };
@@ -158,6 +160,11 @@ export default function CustomerPage() {
       key: 'creditLimit',
       title: '信用额度',
       render: (r) => <span className="num text-cn-sm text-ink-2">{Number(r.creditLimit) > 0 ? `¥${Number(r.creditLimit).toFixed(2)}` : '不限额'}</span>,
+    },
+    {
+      key: 'creditDays',
+      title: '账期',
+      render: (r) => <span className="num text-cn-sm text-ink-2">{Number(r.creditDays) > 0 ? `${Number(r.creditDays)} 天` : '—'}</span>,
     },
     {
       key: 'enabled',
@@ -294,6 +301,16 @@ export default function CustomerPage() {
           <div>
             <Label className="mb-1.5 block text-cn-xs text-ink-2">地址</Label>
             <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+          </div>
+          <div>
+            <Label className="mb-1.5 block text-cn-xs text-ink-2">账期（天数）</Label>
+            <Input
+              type="number"
+              min={0}
+              value={form.creditDays}
+              onChange={(e) => setForm({ ...form, creditDays: Number(e.target.value) || 0 })}
+              className="num"
+            />
           </div>
         </FormGroup>
       </Drawer>

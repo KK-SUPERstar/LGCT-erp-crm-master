@@ -129,12 +129,18 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const totalAmount = centsToNumber(totalAmountCents);
   const totalCost = centsToNumber(totalCostCents);
 
-  // 信用校验（CAP-GAP-011 crm.verify_credit）：客户设信用额度时，应收未收 + 本单不得超限
+  // 信用校验（CAP-GAP-011 crm.verify_credit + CAP-GAP-023 sales.check_credit）：
+  // 客户设信用额度时，应收未收 + 本单不得超限；超限可凭审批入口（creditApproved + 理由）特批放行并留痕
   const creditClientRow = await queryOne<any>(
-    `SELECT "creditLimit" FROM "clients" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+    `SELECT "creditLimit", COALESCE("creditDays",30) AS "creditDays" FROM "clients" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
     [client, tenant]
   );
   const creditLimit = Number(creditClientRow?.creditLimit) || 0;
+  const creditDays = Number(creditClientRow?.creditDays) || 30;
+  // 账期到期日（CAP-GAP-023）：按客户账期天数计算应收到期日
+  const baseDate = date ? new Date(date) : new Date();
+  const dueDate = new Date(baseDate.getTime() + creditDays * 24 * 60 * 60 * 1000);
+  let creditApproved = false;
   if (creditLimit > 0) {
     const usedRow = await queryOne<any>(
       `SELECT COALESCE(SUM("totalAmount" - COALESCE("paidAmount",0) - COALESCE("returnDeducted",0)),0)::numeric(18,4) AS used
@@ -143,7 +149,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     );
     const used = Number(usedRow?.used) || 0;
     if (used + totalAmount > creditLimit + 0.005) {
-      return fail(`客户信用额度不足：已用 ${round2(used)} + 本单 ${totalAmount} 超过额度 ${creditLimit}`, 400);
+      const approvalReason = String(body.creditApprovalReason || '').trim();
+      if (body.creditApproved && approvalReason) {
+        creditApproved = true; // 审批入口放行，事务内写审批记录留痕
+      } else {
+        return fail(`客户信用额度不足：已用 ${round2(used)} + 本单 ${totalAmount} 超过额度 ${creditLimit}（如需超限下单请走信用特批并填写理由）`, 400);
+      }
     }
   }
 
@@ -177,15 +188,35 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       // POS 即时收款（body.autoReceivableConfirm=true）建单即确认，否则收银会被卡住。
       const autoConfirm = Boolean(body.autoReceivableConfirm);
       const receivableStatus = autoConfirm ? 'confirmed' : 'pending';
+      // 信用特批留痕（CAP-GAP-023 sales.check_credit）：超限放行时写审批记录（审批入口），usedAmount 取本单前口径
+      let usedAmountForApproval = 0;
+      if (creditApproved) {
+        const usedRow2 = await tx.query(
+          `SELECT COALESCE(SUM("totalAmount" - COALESCE("paidAmount",0) - COALESCE("returnDeducted",0)),0)::numeric(18,4) AS used
+           FROM "sales" WHERE "client" = $1 AND "removed" = false AND "tenant_id" = $2 AND "status" <> 'cancelled'`,
+          [client, tenant]
+        );
+        usedAmountForApproval = Number(usedRow2.rows[0]?.used) || 0;
+      }
       await tx.query(
         `INSERT INTO "sales"
-         ("_id","removed","tenant_id","number","createdBy","client","date","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","currency","exchangeRate","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,0,'unpaid','[]'::jsonb,$11,$12,$13,'open',0,'confirmed',$14,'pending','pending',$15,$16,now(),now())`,
-        [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), JSON.stringify(itemsJson),
+         ("_id","removed","tenant_id","number","createdBy","client","date","dueDate","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","currency","exchangeRate","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,0,'unpaid','[]'::jsonb,$12,$13,$14,'open',0,'confirmed',$15,'pending','pending',$16,$17,now(),now())`,
+        [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), dueDate, JSON.stringify(itemsJson),
          totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
          autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
          note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
       );
+
+      if (creditApproved) {
+        await tx.query(
+          `INSERT INTO "creditapprovals"
+             ("_id","removed","tenant_id","sale","client","amount","usedAmount","creditLimit","reason","status","approver","approvedAt","createdBy","updated","created")
+             VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,'approved',$9,now(),$10,now(),now())`,
+          [genId(), tenant, saleId, client, totalAmount, usedAmountForApproval, creditLimit,
+           String(body.creditApprovalReason || '').trim(), ctx.admin._id, ctx.admin._id]
+        );
+      }
 
       if (body.reserveStock) {
         // 库存预留模式（CAP-GAP-021 sales.allocate_stock）：建单只承诺（硬预留），不扣库存；

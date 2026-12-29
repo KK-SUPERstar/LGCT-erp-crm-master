@@ -483,6 +483,34 @@ const MIGRATIONS = [
        ON "creditnotes" ("tenant_id", "status", "date" DESC)`,
     ],
   },
+  {
+    version: '016_credit_terms',
+    label: '客户账期与信用审批（CAP-GAP-023 sales.check_credit）',
+    sqls: [
+      // 销售应收到期日：按客户账期（clients.creditDays）计算
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "dueDate" TIMESTAMPTZ`,
+      // 信用超限审批记录：特批通过留痕（审批入口）
+      `CREATE TABLE IF NOT EXISTS "creditapprovals" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "sale" VARCHAR(64),
+        "client" VARCHAR(64),
+        "amount" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "usedAmount" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "creditLimit" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "reason" TEXT,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'approved',
+        "approver" VARCHAR(64),
+        "approvedAt" TIMESTAMPTZ,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_creditapprovals_tenant"
+       ON "creditapprovals" ("tenant_id", "status", "created" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

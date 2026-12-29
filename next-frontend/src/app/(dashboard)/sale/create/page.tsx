@@ -124,6 +124,8 @@ export default function SaleCreatePage() {
   const [warehouse, setWarehouse] = useState('default');
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [reserveStock, setReserveStock] = useState(false);
+  const [creditApproved, setCreditApproved] = useState(false);
+  const [creditApprovalReason, setCreditApprovalReason] = useState('');
   const [saving, setSaving] = useState(false);
   const operator = useAuthStore((s) => s.current?.name) || '当前账号';
 
@@ -249,6 +251,8 @@ export default function SaleCreatePage() {
     try {
       await post('sale/create', {
         client, items, note, warehouse, reserveStock: reserveStock || undefined,
+        creditApproved: creditApproved || undefined,
+        creditApprovalReason: creditApprovalReason.trim() || undefined,
         date: date ? new Date(date).toISOString() : new Date().toISOString(),
       });
       toast.success('销售单创建成功，提交财务审核');
@@ -320,6 +324,30 @@ export default function SaleCreatePage() {
                   库存预留（ATP）：建单仅承诺预留、不扣库存，出库确认时扣减
                 </Label>
               </div>
+              <div className="flex items-center gap-2 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  id="credit-approval"
+                  checked={creditApproved}
+                  onChange={(e) => setCreditApproved(e.target.checked)}
+                  className="h-4 w-4 rounded border-line accent-ink"
+                />
+                <Label htmlFor="credit-approval" className="text-cn-sm text-ink-2">
+                  信用特批：超客户信用额度下单（需填写理由，留痕审批）
+                </Label>
+              </div>
+              {creditApproved && (
+                <div className="space-y-2 sm:col-span-2">
+                  <Label className="mb-1.5 block text-cn-xs text-ink-2">信用特批理由</Label>
+                  <Textarea
+                    value={creditApprovalReason}
+                    onChange={(e) => setCreditApprovalReason(e.target.value)}
+                    rows={2}
+                    placeholder="说明超限原因（如客户回款记录良好、担保等）"
+                    className="rounded-control"
+                  />
+                </div>
+              )}
               <div className="space-y-2 sm:col-span-2">
                 <Label className="text-cn-sm text-ink-2">客户联系人</Label>
                 <div className="flex h-9 items-center rounded-control border border-line bg-raised px-3 text-cn-sm text-ink-3">

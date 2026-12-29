@@ -55,13 +55,13 @@ export async function credit(ctx: Ctx): Promise<NextResponse> {
 
   if (method === 'GET' || ctx.action === 'read') {
     const client = await queryOne<any>(
-      `SELECT c."_id", c."name", c."creditLimit",
+      `SELECT c."_id", c."name", c."creditLimit", COALESCE(c."creditDays",30) AS "creditDays",
               COALESCE(SUM(s."totalAmount" - COALESCE(s."paidAmount",0) - COALESCE(s."returnDeducted",0)),0)::numeric(18,4) AS "usedAmount"
        FROM "clients" c
        LEFT JOIN "sales" s ON s."client" = c."_id" AND s."removed" = false AND s."tenant_id" = c."tenant_id"
          AND s."status" <> 'cancelled'
        WHERE c."_id" = $1 AND c."removed" = false AND c."tenant_id" = $2
-       GROUP BY c."_id", c."name", c."creditLimit"`,
+       GROUP BY c."_id", c."name", c."creditLimit", c."creditDays"`,
       [id, tenant]
     );
     if (!client) return fail('未找到该客户', 404);
@@ -74,6 +74,7 @@ export async function credit(ctx: Ctx): Promise<NextResponse> {
       usedAmount: round2(used),
       available: limit > 0 ? round2(Math.max(0, limit - used)) : null,
       unlimited: limit <= 0,
+      creditDays: Number(client.creditDays) || 30,
     }, '信用查询成功');
   }
 

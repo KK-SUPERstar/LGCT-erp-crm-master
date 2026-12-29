@@ -26,7 +26,7 @@ export interface EntityMeta {
 export const ENTITIES: Record<string, EntityMeta> = {
   client: {
     table: 'clients',
-    writable: ['name', 'phone', 'country', 'address', 'email', 'enabled', 'assigned', 'creditLimit', 'createdBy'],
+    writable: ['name', 'phone', 'country', 'address', 'email', 'enabled', 'assigned', 'creditLimit', 'creditDays', 'createdBy'],
     sortable: ['name', 'created', 'updated'],
     searchable: ['name', 'phone', 'email'],
     module: 'customer',

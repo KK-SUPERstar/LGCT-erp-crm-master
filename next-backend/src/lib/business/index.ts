@@ -27,6 +27,7 @@ import * as match from './match';
 import * as ncr from './ncr';
 import * as inspection from './inspection';
 import * as creditnote from './creditnote';
+import * as creditapproval from './creditapproval';
 
 type Handler = (ctx: Ctx) => Promise<NextResponse>;
 
@@ -147,6 +148,9 @@ const MAP: Record<string, Record<string, Handler>> = {
   creditnote: {
     list: creditnote.list,
     void: creditnote.voidNote,
+  },
+  creditapproval: {
+    list: creditapproval.list,
   },
 };
 
