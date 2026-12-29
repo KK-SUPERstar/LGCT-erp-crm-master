@@ -393,6 +393,38 @@ const MIGRATIONS = [
        ON "purchaseleadaudits" ("tenant_id", "rejectedAt" DESC)`,
     ],
   },
+  {
+    version: '013_ncr',
+    label: '不合格品评审 NCR（CAP-GAP-018 quality.handle_ncr）',
+    sqls: [
+      // NCR 单据：不合格品评审/让步接收/退供应商/库存冻结处置
+      `CREATE TABLE IF NOT EXISTS "ncls" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "number" VARCHAR(64),
+        "purchase" VARCHAR(64),
+        "supplier" VARCHAR(64),
+        "product" VARCHAR(64),
+        "batch" VARCHAR(64),
+        "quantity" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "defectReason" TEXT,
+        "disposition" VARCHAR(16) NOT NULL DEFAULT 'pending',
+        "status" VARCHAR(16) NOT NULL DEFAULT 'open',
+        "reviewNote" TEXT,
+        "reviewer" VARCHAR(64),
+        "reviewedAt" TIMESTAMPTZ,
+        "date" TIMESTAMPTZ,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_ncls_tenant"
+       ON "ncls" ("tenant_id", "status", "date" DESC)`,
+      `CREATE INDEX IF NOT EXISTS "idx_ncls_supplier"
+       ON "ncls" ("tenant_id", "supplier", "disposition")`,
+    ],
+  },
 ];
 
 /* ============================================================

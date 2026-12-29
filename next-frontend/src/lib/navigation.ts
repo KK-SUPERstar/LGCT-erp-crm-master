@@ -134,6 +134,7 @@ export const NAV_ITEMS: NavItem[] = [
           { title: '供应商管理', href: '/supplier' },
           { title: '新增采购入库单', href: '/purchase/create' },
           { title: '采购退货', href: '/purchase-return' },
+          { title: '不合格品评审', href: '/quality/ncr' },
         ],
       },
       {

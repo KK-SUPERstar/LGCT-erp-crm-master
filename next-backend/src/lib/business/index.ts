@@ -24,6 +24,7 @@ import * as client from './client';
 import * as supplier from './supplier';
 import * as reservation from './reservation';
 import * as match from './match';
+import * as ncr from './ncr';
 
 type Handler = (ctx: Ctx) => Promise<NextResponse>;
 
@@ -128,6 +129,12 @@ const MAP: Record<string, Record<string, Handler>> = {
     create: match.createInvoice,
     list: match.list,
     match: match.match,
+  },
+  ncl: {
+    create: ncr.create,
+    list: ncr.list,
+    review: ncr.review,
+    stats: ncr.supplierStats,
   },
 };
 
