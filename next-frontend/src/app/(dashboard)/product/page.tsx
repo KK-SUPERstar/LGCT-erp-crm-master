@@ -26,6 +26,8 @@ const emptyForm = {
   maxStock: 0,
   moq: 0,
   packSize: 0,
+  leadTimeDays: 0,
+  safetyStock: 0,
   description: '',
   image: '',
 };
@@ -117,6 +119,8 @@ export default function ProductPage() {
       maxStock: Number(row.maxStock || 0),
       moq: Number(row.moq || 0),
       packSize: Number(row.packSize || 0),
+      leadTimeDays: Number(row.leadTimeDays || 0),
+      safetyStock: Number(row.safetyStock || 0),
       description: row.description || '',
       image: row.image || '',
     });
@@ -458,6 +462,22 @@ export default function ProductPage() {
               value={form.packSize || ''}
               onChange={(e) => setForm((f) => ({ ...f, packSize: Number(e.target.value) }))}
               placeholder="包装倍数"
+              className="num h-9 text-cn-sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              type="number"
+              value={form.leadTimeDays || ''}
+              onChange={(e) => setForm((f) => ({ ...f, leadTimeDays: Number(e.target.value) }))}
+              placeholder="提前期（天）"
+              className="num h-9 text-cn-sm"
+            />
+            <Input
+              type="number"
+              value={form.safetyStock || ''}
+              onChange={(e) => setForm((f) => ({ ...f, safetyStock: Number(e.target.value) }))}
+              placeholder="安全库存"
               className="num h-9 text-cn-sm"
             />
           </div>

@@ -99,6 +99,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     bulkCreate: product.bulkCreate,
     replenish: product.replenish,
     'replenish-net': product.replenishNet,
+    'reorder-point': product.reorderPoint,
     'replenish-convert': product.replenishConvert,
   },
   pricing: {

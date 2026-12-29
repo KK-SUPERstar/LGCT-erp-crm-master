@@ -40,9 +40,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const image = String(body.image || '').trim() || null;
   await execute(
     `INSERT INTO "products"
-       ("_id","removed","tenant_id","name","barcode","category","unit","supplier","minStock","maxStock","moq","packSize","description","image",
+       ("_id","removed","tenant_id","name","barcode","category","unit","supplier","minStock","maxStock","moq","packSize","leadTimeDays","safetyStock","description","image",
         "costPrice","retailPrice","stock","createdBy","updated","created")
-     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16,now(),now())`,
+     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,0,$18,now(),now())`,
     [
       id,
       tenant,
@@ -55,6 +55,8 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       round2(body.maxStock) || 0,
       round2(body.moq) || 0,
       round2(body.packSize) || 0,
+      Math.max(0, Math.floor(Number(body.leadTimeDays) || 0)),
+      round2(body.safetyStock) || 0,
       body.description || null,
       image,
       round2(body.costPrice) || 0,
@@ -110,11 +112,15 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
     values.push(value);
     sets.push(`"${f}" = $${values.length + 1}`);
   }
-  // 补货策略数值字段（CAP-GAP-013）：maxStock/moq/packSize
-  for (const f of ['maxStock', 'moq', 'packSize'] as const) {
+  // 补货策略数值字段（CAP-GAP-013/015）：maxStock/moq/packSize/leadTimeDays/safetyStock
+  for (const f of ['maxStock', 'moq', 'packSize', 'safetyStock'] as const) {
     if (body[f] === undefined) continue;
     values.push(round2(body[f]) || 0);
     sets.push(`"${f}" = $${values.length + 1}`);
+  }
+  if (body.leadTimeDays !== undefined) {
+    values.push(Math.max(0, Math.floor(Number(body.leadTimeDays) || 0)));
+    sets.push(`"leadTimeDays" = $${values.length + 1}`);
   }
   values.unshift(id);
   if (sets.length) {
@@ -370,6 +376,52 @@ export async function replenishNet(ctx: Ctx): Promise<NextResponse> {
     });
   }
   return ok(out, '按需补货建议获取成功');
+}
+
+/** 重订货点计算（CAP-GAP-015 inventory.reorder_point）：
+ *  ROP = 近 14 日日均销量（销售出库流水）× 提前期（leadTimeDays）+ 安全库存（safetyStock）；
+ *  可用 ≤ ROP 时触发补货建议（缺口按包装倍数/MOQ 取整）。 */
+export async function reorderPoint(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const products = await query(
+    `SELECT * FROM "products" WHERE "removed" = false AND "tenant_id" = $1
+       AND (COALESCE("leadTimeDays",0) > 0 OR COALESCE("safetyStock",0) > 0)`,
+    [tenant]
+  );
+  const txLike = { query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any;
+  const out = [];
+  for (const p of products) {
+    const leadDays = Number(p.leadTimeDays) || 0;
+    const safety = Number(p.safetyStock) || 0;
+    // 近 14 日销售出库日均（按仓聚合）
+    const demandRow = await txLike.query(
+      `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS sold
+       FROM "inventories"
+       WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3
+         AND "type" = 'out' AND "sourceType" IN ('sale','saleAudit')
+         AND "date" >= now() - interval '14 days'`,
+      [tenant, p._id, warehouse]
+    );
+    const dailyAvg = round4(Number(demandRow.rows[0]?.sold) || 0) / 14;
+    const rop = round4(dailyAvg * leadDays + safety);
+    const available = await availableQty(txLike, tenant, p._id, warehouse);
+    if (available > rop + 0.0001) continue; // 未跌破重订货点
+    const gap = round4(rop - available);
+    let suggested = gap;
+    const pack = Number(p.packSize) || 0;
+    if (pack > 0) suggested = Math.ceil(suggested / pack - 1e-9) * pack;
+    const moqv = Number(p.moq) || 0;
+    if (moqv > 0 && suggested < moqv) suggested = moqv;
+    out.push({
+      product: p._id, name: p.name, barcode: p.barcode || '', supplier: p.supplier || null,
+      stock: round4(available), leadTimeDays: leadDays, safetyStock: safety,
+      dailyAvgDemand: round4(dailyAvg), reorderPoint: rop, gap, suggestedQty: round4(suggested),
+      minStock: Number(p.minStock) || 0, maxStock: Number(p.maxStock) || 0,
+      moq: Number(p.moq) || 0, packSize: Number(p.packSize) || 0,
+    });
+  }
+  return ok(out, '重订货点补货建议获取成功');
 }
 
 /** 补货建议转采购单（CAP-GAP-013）：POST {supplier, warehouse?, items:[{product, quantity}]}。 */

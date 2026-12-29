@@ -561,6 +561,15 @@ const MIGRATIONS = [
       `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "packSize" NUMERIC(18,4) DEFAULT 0`,
     ],
   },
+  {
+    version: '020_reorder_point',
+    label: '重订货点策略（CAP-GAP-015 inventory.reorder_point）',
+    sqls: [
+      // 重订货点：提前期（天）与安全库存（需求方差缓冲）
+      `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "leadTimeDays" INTEGER DEFAULT 0`,
+      `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "safetyStock" NUMERIC(18,4) DEFAULT 0`,
+    ],
+  },
 ];
 
 /* ============================================================
