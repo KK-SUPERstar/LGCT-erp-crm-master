@@ -308,6 +308,28 @@ const MIGRATIONS = [
        ON "batchcosts" ("tenant_id", "product", "warehouse", "date")`,
     ],
   },
+  {
+    version: '009_reservation_audit',
+    label: '预留释放审计表（CAP-GAP-007 allocation.release_expired）',
+    sqls: [
+      // 预留释放审计：过期自动释放 / 手动取消均留痕
+      `CREATE TABLE IF NOT EXISTS "reservationaudits" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "reservation" VARCHAR(64),
+        "type" VARCHAR(16) NOT NULL DEFAULT 'expired',
+        "quantity" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "reason" TEXT,
+        "releasedAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "releasedBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_reservationaudits_tenant"
+       ON "reservationaudits" ("tenant_id", "releasedAt" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

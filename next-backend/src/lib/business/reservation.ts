@@ -42,15 +42,37 @@ async function availableForReserve(tx: any, tenant: string, product: string, war
   return (await aggregatedAvailable(tx, tenant, product, warehouse)) - (await activeReserved(tx, tenant, product, warehouse));
 }
 
-/** 释放过期软预留（幂等；列表/创建前调用）。 */
-export async function expireSoft(tx: any, tenant: string): Promise<number> {
+/** 释放预留并写审计（CAP-GAP-007）：type=expired（TTL 到期）或 cancelled（手动）。 */
+async function releaseWithAudit(tx: any, tenant: string, reservationId: string, type: 'expired' | 'cancelled', reason: string, releasedBy: string | null): Promise<void> {
   const r = await tx.query(
-    `UPDATE "reservations" SET "removed" = true, "updated" = now()
+    `SELECT "quantity" FROM "reservations" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false`,
+    [reservationId, tenant]
+  );
+  const qty = Number(r.rows[0]?.quantity) || 0;
+  await tx.query(
+    `INSERT INTO "reservationaudits"
+       ("_id","removed","tenant_id","reservation","type","quantity","reason","releasedAt","releasedBy","updated","created")
+       VALUES ($1,false,$2,$3,$4,$5,$6,now(),$7,now(),now())`,
+    [genId(), tenant, reservationId, type, qty, reason, releasedBy]
+  );
+}
+
+/** 释放过期软预留（幂等；列表/创建前调用），并逐条写审计。 */
+export async function expireSoft(tx: any, tenant: string): Promise<number> {
+  const rows = await tx.query(
+    `SELECT "_id" FROM "reservations"
      WHERE "removed" = false AND "tenant_id" = $1 AND "type" = 'soft'
        AND "expiresAt" IS NOT NULL AND "expiresAt" <= now()`,
     [tenant]
   );
-  return r.rowCount ?? 0;
+  for (const r of rows.rows) {
+    await tx.query(
+      `UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`,
+      [r._id]
+    );
+    await releaseWithAudit(tx, tenant, r._id, 'expired', 'TTL 到期自动释放', null);
+  }
+  return rows.rows.length;
 }
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
@@ -104,6 +126,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 /** 取消释放预留。 */
 export async function cancel(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
+  const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
     return await withTransaction(async (tx) => {
@@ -117,6 +140,7 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
         `UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`,
         [id]
       );
+      await releaseWithAudit(tx, tenant, id, 'cancelled', String(body.reason || '手动释放'), ctx.admin._id);
       return ok(null, `预留已释放（商品 ${row.product}，数量 ${row.quantity}）`);
     });
   } catch (err: any) {
@@ -187,4 +211,30 @@ export async function consumeInTx(tx: any, tenant: string, product: string, ware
     throw Object.assign(new Error(`预留不足，无法消耗：还差 ${remaining}`), { status: 400 });
   }
   return { consumed, released };
+}
+
+/** 手动触发释放过期软预留（CAP-GAP-007 allocation.release_expired）。 */
+export async function expire(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    const released = await withTransaction(async (tx) => expireSoft(tx, tenant));
+    return ok({ released }, released > 0 ? `已释放 ${released} 条过期软预留` : '无过期软预留');
+  } catch (err: any) {
+    return fail(err.message || '释放失败', err.status || 500);
+  }
+}
+
+/** 预留释放审计列表（CAP-GAP-007）。 */
+export async function audits(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const rows = await query(
+    `SELECT a.*, r."product" AS "reservationProduct"
+     FROM "reservationaudits" a
+     LEFT JOIN "reservations" r ON r."_id" = a."reservation" AND r."tenant_id" = a."tenant_id"
+     WHERE a."removed" = false AND a."tenant_id" = $1
+     ORDER BY a."releasedAt" DESC
+     LIMIT 100`,
+    [tenant]
+  );
+  return ok(rows, '释放审计获取成功');
 }

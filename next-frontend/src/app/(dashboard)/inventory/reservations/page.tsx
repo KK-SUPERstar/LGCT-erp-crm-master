@@ -9,7 +9,7 @@ import { DataTable, type Column } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Plus, Search, Timer, Lock } from 'lucide-react';
+import { Plus, Search, Timer, Lock, Hourglass } from 'lucide-react';
 
 const emptyForm = {
   product: '',
@@ -97,6 +97,21 @@ export default function ReservationPage() {
     }
   };
 
+  const releaseExpired = async () => {
+    try {
+      const res = await http.post('reservation/expire', {});
+      const body = res.data;
+      if (body.success) {
+        toast.success(body.message || '无过期软预留');
+        load();
+      } else {
+        toast.error(body.message || '释放失败');
+      }
+    } catch (e: any) {
+      toast.error(e?.message || '释放失败');
+    }
+  };
+
   const filtered = data.filter((r) =>
     [r.batch, r.note, r.productName].some((v) => String(v || '').toLowerCase().includes(kw.toLowerCase()))
   );
@@ -165,6 +180,9 @@ export default function ReservationPage() {
               className="h-9 w-56 pl-8 text-cn-sm"
             />
           </div>
+          <Button variant="outline" size="sm" onClick={releaseExpired}>
+            <Hourglass className="mr-1 h-3.5 w-3.5" /> 释放过期预留
+          </Button>
         </Toolbar>
         {filtered.length ? (
           <DataTable columns={columns} data={filtered} rowKey={(r) => r._id} loading={loading} />
