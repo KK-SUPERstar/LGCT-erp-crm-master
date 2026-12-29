@@ -16,6 +16,7 @@ const REQUIRED_MIGRATIONS = [
   '004_multi_currency',
   '005_multi_warehouse',
   '006_allocation_reservations',
+  '007_batch_fefo',
 ];
 
 async function assertSchemaReady(): Promise<void> {

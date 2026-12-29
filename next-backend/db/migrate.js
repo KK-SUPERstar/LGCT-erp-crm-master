@@ -271,6 +271,17 @@ const MIGRATIONS = [
        ON "reservations" ("tenant_id", "product", "warehouse", "expiresAt")`,
     ],
   },
+  {
+    version: '007_batch_fefo',
+    label: '库存批次效期（CAP-GAP-004 allocation.pick_fefo）',
+    sqls: [
+      // 库存流水行级批次与效期：FEFO 按效期优先拣货，禁止过期批次出库
+      `ALTER TABLE "inventories" ADD COLUMN IF NOT EXISTS "batch" VARCHAR(64)`,
+      `ALTER TABLE "inventories" ADD COLUMN IF NOT EXISTS "expiryDate" TIMESTAMPTZ`,
+      `CREATE INDEX IF NOT EXISTS "idx_inventories_fefo"
+       ON "inventories" ("tenant_id", "product", "warehouse", "expiryDate")`,
+    ],
+  },
 ];
 
 /* ============================================================

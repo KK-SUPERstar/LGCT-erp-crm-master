@@ -101,7 +101,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
   },
   inventory: {
     table: 'inventories',
-    writable: ['product', 'type', 'quantity', 'unitCost', 'date', 'note', 'sourceType', 'sourceId', 'sourceNumber', 'warehouse', 'createdBy'],
+    writable: ['product', 'type', 'quantity', 'unitCost', 'date', 'note', 'sourceType', 'sourceId', 'sourceNumber', 'warehouse', 'batch', 'expiryDate', 'createdBy'],
     sortable: ['date', 'quantity', 'created'],
     searchable: ['note'],
     module: 'inventory',

@@ -23,7 +23,7 @@ export async function availableQty(tx: any, tenant: string, product: string, war
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
-  const { product, type, quantity, unitCost, note, date, warehouse } = body;
+  const { product, type, quantity, unitCost, note, date, warehouse, batch, expiryDate } = body;
   if (!product || !type || !quantity) return fail('产品、类型和数量为必填项', 202);
   const qty = round4(Number(quantity));
   if (qty <= 0) return fail('数量必须大于 0', 202);
@@ -73,9 +73,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const invId = genId();
       await tx.query(
         `INSERT INTO "inventories"
-         ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","unitCost","date","note","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7,'manual',$8,$9,$10,now(),now())`,
-        [invId, tenant, ctx.admin._id, product, type, qty, wh, round2(unitCost), date ? new Date(date) : new Date(), note || null]
+         ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","batch","expiryDate","sourceType","unitCost","date","note","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'manual',$10,$11,$12,now(),now())`,
+        [invId, tenant, ctx.admin._id, product, type, qty, wh, String(batch || '').trim() || null, expiryDate ? new Date(expiryDate) : null, round2(unitCost), date ? new Date(date) : new Date(), note || null]
       );
       const created = await tx.query(
         `SELECT * FROM "inventories" WHERE "_id" = $1 AND "tenant_id" = $2`,
@@ -99,6 +99,9 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
   let autoCreatedProducts = 0;
   /** 仓维度：批量导入行级 warehouse，缺省 'default'（保持默认仓旧行为） */
   const whOf = (item: any) => String(item.warehouse || 'default').trim() || 'default';
+  /** 批次效期（CAP-GAP-004）：行级 batch/expiryDate，缺省无批次无效期（FEFO 排最后）。 */
+  const batchOf = (item: any) => String(item.batch || '').trim() || null;
+  const expiryOf = (item: any) => (item.expiryDate ? new Date(item.expiryDate) : null);
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i] || {};
@@ -180,9 +183,9 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
         const invId = genId();
         await tx.query(
           `INSERT INTO "inventories"
-            ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","date","note","updated","created")
-            VALUES ($1,false,$2,$3,$4,$5,$6,$7,'import',$8,$9,$10,now(),now())`,
-          [invId, tenant, ctx.admin._id, product._id, type, qty, wh, item.date ? new Date(item.date) : new Date(), (item.note || '').trim() || null]
+            ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","batch","expiryDate","sourceType","date","note","updated","created")
+            VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'import',$10,$11,$12,now(),now())`,
+          [invId, tenant, ctx.admin._id, product._id, type, qty, wh, batchOf(item), expiryOf(item), item.date ? new Date(item.date) : new Date(), (item.note || '').trim() || null]
         );
         created.push(invId);
       });
@@ -232,4 +235,40 @@ export async function availability(ctx: Ctx): Promise<NextResponse> {
     params
   );
   return ok(rows || [], '可用库存查询成功');
+}
+
+/** FEFO 拣货计划（CAP-GAP-004 allocation.pick_fefo）：按效期优先选批，禁止过期批次出库。 */
+export async function fefo(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const product = String(ctx.req.nextUrl.searchParams.get('product') || '');
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const quantity = round4(Number(ctx.req.nextUrl.searchParams.get('quantity') || 0));
+  if (!product) return fail('请选择商品', 400);
+  if (!quantity || quantity <= 0) return fail('拣货数量必须大于 0', 400);
+
+  // 仅未过期批次参与 FEFO（禁止过期批次出库）；expiryDate 为空的批次排最后
+  const batchRows = await query(
+    `SELECT i."batch", i."expiryDate", COALESCE(SUM(i."quantity"),0)::numeric(18,4) AS quantity
+     FROM "inventories" i
+     WHERE i."removed" = false AND i."tenant_id" = $1 AND i."product" = $2 AND i."warehouse" = $3
+       AND (i."expiryDate" IS NULL OR i."expiryDate" > now())
+     GROUP BY i."batch", i."expiryDate"
+     ORDER BY i."expiryDate" ASC NULLS LAST`,
+    [tenant, product, warehouse]
+  );
+  const totalAvailable = batchRows.reduce((s: number, r: any) => s + Number(r.quantity), 0);
+  if (totalAvailable < quantity) {
+    return fail(`未过期批次库存不足：可用 ${totalAvailable}，需要 ${quantity}（过期批次禁止出库）`, 400);
+  }
+  const plan = [];
+  let remaining = quantity;
+  for (const r of batchRows) {
+    if (remaining <= 0) break;
+    const qty = Number(r.quantity) || 0;
+    if (qty <= 0) continue;
+    const take = Math.min(qty, remaining);
+    plan.push({ batch: r.batch || '(无批次)', expiryDate: r.expiryDate, quantity: take });
+    remaining = round4(remaining - take);
+  }
+  return ok({ plan, requested: quantity, totalAvailable: round4(totalAvailable) }, 'FEFO 拣货计划生成成功');
 }
