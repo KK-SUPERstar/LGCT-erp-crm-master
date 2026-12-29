@@ -26,9 +26,14 @@ interface Item {
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
-  const { supplier, items, date, note } = body;
+  const { supplier, items, date, note, expectedDate, leadDays } = body;
   if (!supplier) return fail('请选择供货商');
   if (!items || !Array.isArray(items) || items.length === 0) return fail('采购明细不能为空');
+  // 提前期（CAP-GAP-016）：leadDays 为非负整数；expectedDate 可选（ISO 日期字符串）
+  const leadDaysNum = Number(leadDays ?? 0);
+  if (leadDaysNum < 0 || !Number.isInteger(leadDaysNum)) return fail('提前期 leadDays 必须为非负整数', 400);
+  const expectedDateVal = expectedDate ? new Date(expectedDate) : null;
+  if (expectedDate && Number.isNaN(expectedDateVal.getTime())) return fail('期望到货日 expectedDate 格式无效', 400);
 
   // 供货商存在性校验：与销售单客户校验一致，避免悬挂引用
   const supplierRow = await queryOne(
@@ -92,9 +97,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }));
       await tx.query(
         `INSERT INTO "purchases"
-         ("_id","removed","tenant_id","number","createdBy","supplier","date","items","totalAmount","paidAmount","returnedAmount","payments","payableStatus","status","auditStatus","note","currency","exchangeRate","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,0,0,'[]'::jsonb,'open','pending','pending',$9,$10,$11,now(),now())`,
-        [purchaseId, tenant, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
+         ("_id","removed","tenant_id","number","createdBy","supplier","date","items","totalAmount","paidAmount","returnedAmount","payments","payableStatus","status","auditStatus","expectedDate","leadDays","note","currency","exchangeRate","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,0,0,'[]'::jsonb,'open','pending','pending',$9,$10,$11,$12,$13,now(),now())`,
+        [purchaseId, tenant, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, expectedDateVal, leadDaysNum, note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
       );
 
       const created = await tx.query(
@@ -250,6 +255,21 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
         throw Object.assign(new Error('采购单尚未审核通过，不能收货入库'), { status: 400 });
       }
 
+      // 提前期守卫（CAP-GAP-016 purchase.check_lead_time）：期望到货日 = 下单日 + leadDays，
+      // 早于期望到货日的收货被拒绝并写审计（expectedDate 为空或 leadDays=0 不守卫，兼容存量）
+      const expectedAt = row.expectedDate ? new Date(row.expectedDate) : null;
+      const leadDays = Number(row.leadDays) || 0;
+      if (expectedAt && !Number.isNaN(expectedAt.getTime())) {
+        const expectedDate = new Date(expectedAt);
+        expectedDate.setDate(expectedDate.getDate() + leadDays);
+        if (new Date() < expectedDate) {
+          throw Object.assign(
+            new Error(`提前收货被拒绝：期望到货日为 ${expectedAt.toISOString().slice(0, 10)}（下单日 + ${leadDays} 天提前期），当前尚未到期`),
+            { status: 400, earlyReceipt: true, expectedDate: expectedAt.toISOString(), leadDays }
+          );
+        }
+      }
+
       // 收货：原子入库 + 移动加权平均成本（仓维度：缺省默认仓，保持旧行为）
       const wh = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
       for (const it of row.items || []) {
@@ -311,6 +331,16 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
       return ok(updated.rows[0], '已确认收货，库存已入库、应付已生成');
     });
   } catch (err: any) {
+    // 提前收货拒绝审计（CAP-GAP-016）：事务已回滚，用新连接写审计确保留痕
+    if (err.earlyReceipt) {
+      try {
+        await execute(
+          `INSERT INTO "purchaseleadaudits" ("_id","removed","tenant_id","purchase","expectedDate","leadDays","reason","createdBy","updated","created")
+           VALUES ($1,false,$2,$3,$4,$5,$6,$7,now(),now())`,
+          [genId(), tenant, id, err.expectedDate || null, err.leadDays || 0, err.message || '提前收货被拒绝', ctx.admin._id]
+        );
+      } catch { /* 审计写入失败不覆盖主错误 */ }
+    }
     return fail(err.message || '收货失败', err.status || 500);
   }
 }

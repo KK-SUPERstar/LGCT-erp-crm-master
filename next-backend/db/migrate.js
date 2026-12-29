@@ -367,6 +367,32 @@ const MIGRATIONS = [
        ON "supplierinvoices" ("tenant_id", "status", "date" DESC)`,
     ],
   },
+  {
+    version: '012_purchase_lead_time',
+    label: '采购提前期守卫（CAP-GAP-016 purchase.check_lead_time）',
+    sqls: [
+      // 采购单期望到货日与提前期（0/NULL 不守卫，兼容存量）
+      `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "expectedDate" TIMESTAMPTZ`,
+      `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "leadDays" INTEGER DEFAULT 0`,
+      `UPDATE "purchases" SET "leadDays" = 0 WHERE "leadDays" IS NULL`,
+      // 提前收货拒绝审计：记录被守卫拦截的收货尝试
+      `CREATE TABLE IF NOT EXISTS "purchaseleadaudits" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "purchase" VARCHAR(64),
+        "expectedDate" TIMESTAMPTZ,
+        "leadDays" INTEGER,
+        "rejectedAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "reason" TEXT,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_purchaseleadaudits_tenant"
+       ON "purchaseleadaudits" ("tenant_id", "rejectedAt" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

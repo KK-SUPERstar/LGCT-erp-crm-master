@@ -173,7 +173,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
   },
   purchase: {
     table: 'purchases',
-    writable: ['number', 'supplier', 'date', 'items', 'totalAmount', 'note', 'status', 'auditStatus', 'createdBy'],
+    writable: ['number', 'supplier', 'date', 'items', 'totalAmount', 'note', 'status', 'auditStatus', 'expectedDate', 'leadDays', 'createdBy'],
     sortable: ['number', 'date', 'totalAmount', 'created'],
     searchable: ['number'],
     module: 'purchase',

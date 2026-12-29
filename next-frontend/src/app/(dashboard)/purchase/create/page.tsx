@@ -8,6 +8,7 @@ import { PageShell, SectionCard, KeyValue } from '@/components/kit';
 import { Money, Num, EmptyState } from '@/components/unslop/primitives';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Plus, Trash2, ArrowLeft, ScanLine, TriangleAlert } from 'lucide-react';
@@ -32,6 +33,8 @@ export default function PurchaseCreatePage() {
   const [currency, setCurrency] = useState('CNY');
   const [warehouse, setWarehouse] = useState('default');
   const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [expectedDate, setExpectedDate] = useState('');
+  const [leadDays, setLeadDays] = useState('0');
   const [rows, setRows] = useState<Row[]>([{ key: 1, quantity: 1, costPrice: 0 }]);
   const [saving, setSaving] = useState(false);
   const [scan, setScan] = useState('');
@@ -163,7 +166,11 @@ export default function PurchaseCreatePage() {
       .map((r) => ({ product: r.product, quantity: Number(r.quantity), costPrice: Number(r.costPrice) }));
     setSaving(true);
     try {
-      await http.post('purchase/create', { supplier, items, note, date: new Date().toISOString(), currency, warehouse });
+      await http.post('purchase/create', {
+        supplier, items, note, date: new Date().toISOString(), currency, warehouse,
+        expectedDate: expectedDate || undefined,
+        leadDays: leadDays ? Number(leadDays) : undefined,
+      });
       localStorage.removeItem(DRAFT_KEY);
       toast.success('采购单已创建，待审核通过后收货入库');
       router.push('/purchase/orders');
@@ -317,6 +324,19 @@ export default function PurchaseCreatePage() {
 
           <SectionCard title="备注" hint="交期、运输方式、约定条款">
             <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="补充说明（可选）" className="min-h-24 text-cn-sm" />
+          </SectionCard>
+
+          <SectionCard title="提前期" hint="期望到货日 = 下单日 + 提前期天数；早于期望到货日的收货将被拒绝并记录审计（可留空）">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="grid gap-1.5">
+                <Label>期望到货日（可选）</Label>
+                <Input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} className="h-9 w-44 text-cn-sm" />
+              </div>
+              <div className="grid gap-1.5">
+                <Label>提前期（天）</Label>
+                <Input type="number" min={0} step={1} value={leadDays} onChange={(e) => setLeadDays(e.target.value)} className="h-9 w-24 text-cn-sm" />
+              </div>
+            </div>
           </SectionCard>
 
           <SectionCard title="币种与仓库" hint="外币采购单按建单汇率折算入账；收货目标仓缺省为默认仓（兼容旧库存口径）">
