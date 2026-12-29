@@ -330,6 +330,15 @@ const MIGRATIONS = [
        ON "reservationaudits" ("tenant_id", "releasedAt" DESC)`,
     ],
   },
+  {
+    version: '010_credit_limit',
+    label: '客户信用额度（CAP-GAP-011 crm.verify_credit）',
+    sqls: [
+      // 客户主数据信用额度（0/NULL 视为不限额，兼容存量）
+      `ALTER TABLE "clients" ADD COLUMN IF NOT EXISTS "creditLimit" NUMERIC(18,4) DEFAULT 0`,
+      `UPDATE "clients" SET "creditLimit" = 0 WHERE "creditLimit" IS NULL`,
+    ],
+  },
 ];
 
 /* ============================================================

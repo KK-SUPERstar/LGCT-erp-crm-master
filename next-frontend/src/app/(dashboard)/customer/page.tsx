@@ -31,6 +31,7 @@ interface Client {
   address?: string;
   enabled?: boolean;
   assigned?: string;
+  creditLimit?: number | string;
   created?: string;
 }
 
@@ -153,6 +154,11 @@ export default function CustomerPage() {
     { key: 'email', title: '邮箱', render: (r) => <span className="text-ink-2">{r.email || '—'}</span> },
     { key: 'country', title: '地区', render: (r) => <span className="text-ink-2">{r.country || '—'}</span> },
     { key: 'assigned', title: '负责人', render: (r) => <span className="text-ink-2">{r.assigned || '未指派'}</span> },
+    {
+      key: 'creditLimit',
+      title: '信用额度',
+      render: (r) => <span className="num text-cn-sm text-ink-2">{Number(r.creditLimit) > 0 ? `¥${Number(r.creditLimit).toFixed(2)}` : '不限额'}</span>,
+    },
     {
       key: 'enabled',
       title: '合作状态',

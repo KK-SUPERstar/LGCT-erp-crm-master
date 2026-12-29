@@ -115,6 +115,24 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const totalAmount = centsToNumber(totalAmountCents);
   const totalCost = centsToNumber(totalCostCents);
 
+  // 信用校验（CAP-GAP-011 crm.verify_credit）：客户设信用额度时，应收未收 + 本单不得超限
+  const creditClientRow = await queryOne<any>(
+    `SELECT "creditLimit" FROM "clients" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+    [client, tenant]
+  );
+  const creditLimit = Number(creditClientRow?.creditLimit) || 0;
+  if (creditLimit > 0) {
+    const usedRow = await queryOne<any>(
+      `SELECT COALESCE(SUM("totalAmount" - COALESCE("paidAmount",0) - COALESCE("returnDeducted",0)),0)::numeric(18,4) AS used
+       FROM "sales" WHERE "client" = $1 AND "removed" = false AND "tenant_id" = $2 AND "status" <> 'cancelled'`,
+      [client, tenant]
+    );
+    const used = Number(usedRow?.used) || 0;
+    if (used + totalAmount > creditLimit + 0.005) {
+      return fail(`客户信用额度不足：已用 ${round2(used)} + 本单 ${totalAmount} 超过额度 ${creditLimit}`, 400);
+    }
+  }
+
   try {
     return await withTransaction(async (tx) => {
       const last = await tx.query(
