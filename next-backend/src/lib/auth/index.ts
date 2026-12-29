@@ -9,7 +9,12 @@ import { genId } from '@/lib/db/num';
 import { jwtSecret } from './secret';
 import { readTokenFromCookie } from './cookie';
 import { sanitizeTenant } from '@/lib/db/tenant';
-import { effectiveModulesForTenant, getTenantRuntimeSummary } from '@/lib/tenant-runtime';
+import {
+  effectiveModulesForTenant,
+  getTenantRuntimeSummary,
+  isTenantUsable,
+  loadRuntimeBundles,
+} from '@/lib/tenant-runtime';
 
 export interface Admin {
   _id: string;
@@ -106,6 +111,14 @@ export async function login(input: LoginInput) {
 
   const isMatch = await bcrypt.compare((pw?.salt || '') + input.password, pw?.password || '');
   if (!isMatch || !admin.enabled) throw invalid();
+
+  // B-018：接口模式先拉取控制平面快照（ETag/TTL 节流），再校验租户可用性
+  await loadRuntimeBundles();
+  if (!isTenantUsable(admin.tenant_id)) {
+    const err: any = new Error('租户已停用，无法登录');
+    err.status = 403;
+    throw err;
+  }
 
   const tenantId = sanitizeTenant(admin.tenant_id);
   const token = jwt.sign({ id: admin._id, tid: tenantId }, jwtSecret(), {

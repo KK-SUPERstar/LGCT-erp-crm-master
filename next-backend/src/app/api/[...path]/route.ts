@@ -25,7 +25,12 @@ import {
   type Ctx,
 } from '@/lib/http/crudHandler';
 import { customHandlers } from '@/lib/business';
-import { isEntityEnabledForTenant, labModuleForEntity } from '@/lib/tenant-runtime';
+import {
+  isEntityEnabledForTenant,
+  isTenantUsable,
+  labModuleForEntity,
+  loadRuntimeBundles,
+} from '@/lib/tenant-runtime';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,6 +131,16 @@ function requireTenantModule(admin: any, entity: string) {
   return forbidden(`当前租户未开通该业务模块（${labModule}），无法访问 ${entity}`);
 }
 
+/**
+ * 租户可用性门禁（B-018）：status=disabled 的租户拒绝业务 API。
+ * default 存量租户（未命中快照）保持兼容可用。
+ */
+async function requireTenantUsable(admin: any) {
+  await loadRuntimeBundles();
+  if (isTenantUsable(admin?.tenantId)) return null;
+  return forbidden('租户已停用，相关业务接口不可用');
+}
+
 async function dispatch(ctx: Ctx): Promise<NextResponse> {
   const { entity, action } = ctx;
 
@@ -174,6 +189,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   const ctx: Ctx = { req, admin, entity, action, id, meta };
 
   try {
+    const usable = await requireTenantUsable(admin);
+    if (usable) return usable;
     // 租户组合门禁优先于账号权限：未开通模块整块拒绝
     const tenantGuard = requireTenantModule(admin, entity);
     if (tenantGuard) return tenantGuard;
@@ -213,6 +230,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   const ctx: Ctx = { req, admin, entity, action, id, meta };
 
   try {
+    const usable = await requireTenantUsable(admin);
+    if (usable) return usable;
     const tenantGuard = requireTenantModule(admin, entity);
     if (tenantGuard) return tenantGuard;
     const guard = requireBusinessWrite(admin, entity, action);
@@ -248,6 +267,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
   const ctx: Ctx = { req, admin, entity, action, id, subPath, meta };
 
   try {
+    const usable = await requireTenantUsable(admin);
+    if (usable) return usable;
     const tenantGuard = requireTenantModule(admin, entity);
     if (tenantGuard) return tenantGuard;
     const guard = requireBusinessWrite(admin, entity, action);
@@ -279,6 +300,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ p
   const ctx: Ctx = { req, admin, entity, action, id, meta };
 
   try {
+    const usable = await requireTenantUsable(admin);
+    if (usable) return usable;
     const tenantGuard = requireTenantModule(admin, entity);
     if (tenantGuard) return tenantGuard;
     const guard = requireBusinessWrite(admin, entity, action);

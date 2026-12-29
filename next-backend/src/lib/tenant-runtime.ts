@@ -97,6 +97,113 @@ export function resetRuntimeBundleCache() {
   cached = null;
 }
 
+/** 接口模式（B-018）：控制平面拉取状态。 */
+interface RemoteRuntimeState {
+  doc: RuntimeBundleDocument | null;
+  etag: string | null;
+  fetchedAt: number;
+  source: 'control-plane' | 'file';
+}
+
+let remote: RemoteRuntimeState | null = null;
+let lastEtag: string | null = null;
+
+/** 拉取节流间隔（毫秒）；默认 60s，可用 LGCT_RUNTIME_TTL_MS 覆盖。 */
+function runtimeTtlMs(): number {
+  const raw = Number(process.env.LGCT_RUNTIME_TTL_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 60_000;
+}
+
+function validateRuntimeDocument(doc: any, source: string): RuntimeBundleDocument {
+  if (!doc || typeof doc !== 'object' || typeof doc.bundles !== 'object' || doc.bundles === null) {
+    throw new Error(`${source} 返回的 runtime bundle 缺少 bundles 对象`);
+  }
+  for (const [tenantId, bundle] of Object.entries(doc.bundles)) {
+    if (!bundle || typeof bundle !== 'object' || !Array.isArray((bundle as any).enabled_modules)) {
+      throw new Error(`${source} 租户 ${tenantId} 的 runtime bundle 缺少 enabled_modules`);
+    }
+  }
+  return doc as RuntimeBundleDocument;
+}
+
+/** 把当前文档落盘为本地缓存（控制平面不可用时的降级来源）。 */
+function persistRuntimeDocument(doc: RuntimeBundleDocument) {
+  const target = process.env.LGCT_RUNTIME_BUNDLE_FILE
+    ? path.resolve(process.env.LGCT_RUNTIME_BUNDLE_FILE)
+    : candidateBundlePaths()[0];
+  if (!target) return;
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8');
+    fs.renameSync(tmp, target);
+    cached = null; // 文件已更新，强制下次重读
+  } catch (err: any) {
+    console.error('[tenant-runtime] runtime bundle 缓存写盘失败：', err?.message || err);
+  }
+}
+
+async function fetchFromControlPlane(baseUrl: string): Promise<RuntimeBundleDocument> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  const token = String(process.env.DATA_PLANE_TOKEN || '').trim();
+  if (token) headers['x-data-plane-token'] = token;
+  if (lastEtag) headers['if-none-match'] = lastEtag;
+  const res = await fetch(`${baseUrl}/api/v1/runtime-bundles`, {
+    headers,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (res.status === 304 && remote?.doc) return remote.doc;
+  if (!res.ok) throw new Error(`控制平面返回 HTTP ${res.status}`);
+  const doc = validateRuntimeDocument(await res.json(), '控制平面');
+  lastEtag = res.headers.get('etag') || null;
+  return doc;
+}
+
+/**
+ * 加载 runtime bundle 文档（B-018 接口模式）：
+ *   1) 配置了 LGCT_CONTROL_PLANE_URL：优先实时拉取（ETag 增量、TTL 节流）；
+ *      拉取失败（控制平面不可用）降级到本地缓存文件，仍无则保持上一次有效快照；
+ *   2) 未配置接口：走既有静态文件模式（存量行为不变）。
+ * 幂等：TTL 内重复调用直接返回当前文档。
+ */
+export async function loadRuntimeBundles(): Promise<RuntimeBundleDocument | null> {
+  const baseUrl = String(process.env.LGCT_CONTROL_PLANE_URL || '').trim().replace(/\/+$/, '');
+  if (baseUrl) {
+    if (remote?.doc && Date.now() - remote.fetchedAt < runtimeTtlMs()) {
+      return remote.doc;
+    }
+    try {
+      const doc = await fetchFromControlPlane(baseUrl);
+      remote = { doc, etag: lastEtag, fetchedAt: Date.now(), source: 'control-plane' };
+      persistRuntimeDocument(doc);
+      return doc;
+    } catch (err: any) {
+      console.error('[tenant-runtime] 控制平面拉取失败，降级本地缓存：', err?.message || err);
+      const fallback = readRuntimeDocument();
+      if (fallback) {
+        remote = { doc: fallback, etag: null, fetchedAt: remote?.fetchedAt ?? 0, source: 'file' };
+        return fallback;
+      }
+      return remote?.doc || null;
+    }
+  }
+  const doc = readRuntimeDocument();
+  if (doc) remote = { doc, etag: null, fetchedAt: Date.now(), source: 'file' };
+  return doc;
+}
+
+/** 当前文档来源：control-plane / file / none（诊断与自检用）。 */
+export function getRuntimeSource(): string {
+  return remote?.source ?? 'none';
+}
+
+/** 统一取文档：接口模式文档优先，其次静态文件。 */
+function currentDocument(): RuntimeBundleDocument | null {
+  if (remote?.doc) return remote.doc;
+  return readRuntimeDocument();
+}
+
 function candidateBundlePaths(): string[] {
   if (process.env.LGCT_RUNTIME_BUNDLE_FILE) {
     return [path.resolve(process.env.LGCT_RUNTIME_BUNDLE_FILE)];
@@ -143,7 +250,7 @@ function readRuntimeDocument(): RuntimeBundleDocument | null {
 
 export function getTenantRuntime(tenantId?: string): TenantRuntimeBundle | null {
   if (!tenantId) return null;
-  const doc = readRuntimeDocument();
+  const doc = currentDocument();
   return doc?.bundles?.[tenantId] || null;
 }
 
@@ -169,6 +276,17 @@ export function getTenantRuntimeSummary(tenantId?: string): TenantRuntimeSummary
     frontendRoutes: bundle.frontend_routes || [],
     jobs: bundle.jobs || [],
   };
+}
+
+/**
+ * 租户可用性门禁（B-018）：status=disabled 的租户拒绝登录与业务 API。
+ * 未命中快照（default 存量租户）保持兼容可用。
+ */
+export function isTenantUsable(tenantId?: string): boolean {
+  if (!tenantId) return true;
+  const bundle = getTenantRuntime(tenantId);
+  if (!bundle) return true;
+  return bundle.tenant?.status !== 'disabled';
 }
 
 /** 当前租户启用的实验室模块（未命中快照时返回 null，表示不裁剪）。 */

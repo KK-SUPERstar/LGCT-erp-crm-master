@@ -175,3 +175,102 @@ def test_frontend_hidden_route_matching():
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out == {"retail": True, "servicesPos": True, "sale": False, "root": True}
+
+
+# ---- B-018：接口模式（控制平面实时拉取 + ETag/TTL + 降级 + disabled 门禁） ----
+
+_INTERFACE_SCRIPT = r"""
+const http = await import('node:http');
+const fs = await import('node:fs');
+const { pathToFileURL } = await import('node:url');
+const doc = JSON.parse(fs.readFileSync(process.env.BUNDLE_FILE, 'utf8'));
+const ACTIVE_ONLY = { ...doc, bundles: Object.fromEntries(
+  Object.entries(doc.bundles).filter(([, b]) => b.tenant?.status !== 'disabled')) };
+let hits = 0;
+const server = http.createServer((req, res) => {
+  hits++;
+  const etag = '"b018-test-etag"';
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304); res.end(); return; }
+  res.setHeader('etag', etag);
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify(ACTIVE_ONLY));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+process.env.LGCT_CONTROL_PLANE_URL = `http://127.0.0.1:${port}`;
+process.env.LGCT_RUNTIME_TTL_MS = '1000';
+const rt = await import(pathToFileURL(process.env.RT_FILE).href);
+const out = {};
+const first = await rt.loadRuntimeBundles();
+out.firstSource = rt.getRuntimeSource();
+out.retail = Boolean(first?.bundles?.['tenant-retail-001']);
+out.disabledAbsent = !first?.bundles?.['tenant-disabled-001'];
+const second = await rt.loadRuntimeBundles();
+out.ttlThrottled = hits === 1 && JSON.stringify(second) === JSON.stringify(first);
+const directEtag = await fetch(`http://127.0.0.1:${port}/api/v1/runtime-bundles`);
+const directAgain = await fetch(`http://127.0.0.1:${port}/api/v1/runtime-bundles`, {
+  headers: { 'if-none-match': directEtag.headers.get('etag') },
+});
+out.etag304 = directEtag.status === 200 && directAgain.status === 304;
+server.close();
+const third = await rt.loadRuntimeBundles();
+out.fallbackAfterDown = rt.getRuntimeSource() === 'file' && third?.bundles?.['tenant-retail-001'];
+out.disabledRejected = rt.isTenantUsable('tenant-disabled-001') === false;
+out.defaultUsable = rt.isTenantUsable('default');
+console.log(JSON.stringify(out));
+"""
+
+
+def test_runtime_interface_mode(tmp_path):
+    bundle = {
+        "schema": "lgct.runtime-bundles/v1",
+        "tenant_count": 3,
+        "bundles": {
+            "tenant-retail-001": {
+                "tenant": {"tenant_id": "tenant-retail-001", "status": "draft"},
+                "enabled_modules": ["finance", "inventory", "master_data", "platform", "sales"],
+                "hidden_routes": ["opportunities"],
+                "frontend_routes": ["finance", "product", "sale"],
+                "jobs": ["backup.scheduler"],
+            },
+            "tenant-services-001": {
+                "tenant": {"tenant_id": "tenant-services-001", "status": "draft"},
+                "enabled_modules": ["finance", "master_data", "platform", "sales"],
+                "hidden_routes": ["pos"],
+                "frontend_routes": ["finance", "customer", "sale"],
+                "jobs": [],
+            },
+            "tenant-disabled-001": {
+                "tenant": {"tenant_id": "tenant-disabled-001", "status": "disabled"},
+                "enabled_modules": ["finance", "master_data", "platform", "sales"],
+                "hidden_routes": [],
+                "frontend_routes": ["sale"],
+                "jobs": ["backup.scheduler"],
+            },
+        },
+    }
+    bundle_file = tmp_path / "bundles.json"
+    bundle_file.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+    env = {
+        **__import__("os").environ,
+        "RT_FILE": BACKEND_RUNTIME.as_uri(),
+        "BUNDLE_FILE": str(bundle_file),
+    }
+    proc = subprocess.run(
+        ["node", "--experimental-strip-types", "--input-type=module", "-e", _INTERFACE_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=str(REPO / "next-backend"),
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["firstSource"] == "control-plane"
+    assert out["retail"] is True
+    assert out["disabledAbsent"] is True  # 控制平面聚合快照不下发 disabled 租户
+    assert out["ttlThrottled"] is True
+    assert out["etag304"] is True
+    assert out["fallbackAfterDown"] is True  # 控制平面不可用 → 降级本地缓存
+    assert out["disabledRejected"] is False  # 文件缓存中的 disabled 租户被门禁拒绝
+    assert out["defaultUsable"] is True  # default 存量租户保持兼容
