@@ -14,10 +14,12 @@ export interface RefSpec {
 /**
  * @param rows   待处理的数据行（原地修改）
  * @param refs   字段名 -> 关联表与名称列
+ * @param tenant 当前租户；传入后关联查询只读取同租户记录（多租户业务端点必须传）
  */
 export async function hydrateRefs(
   rows: any[],
-  refs: Record<string, RefSpec> | undefined
+  refs: Record<string, RefSpec> | undefined,
+  tenant?: string
 ): Promise<any[]> {
   if (!refs || !rows.length) return rows;
 
@@ -33,9 +35,15 @@ export async function hydrateRefs(
     if (!ids.length) continue;
 
     const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
+    const params: any[] = [...ids];
+    let tenantFilter = '';
+    if (tenant) {
+      params.push(tenant);
+      tenantFilter = ` AND "tenant_id" = $${params.length}`;
+    }
     const found = await query<any>(
-      `SELECT "_id", "${ref.label}" AS "label" FROM "${ref.table}" WHERE "_id" IN (${placeholders})`,
-      ids
+      `SELECT "_id", "${ref.label}" AS "label" FROM "${ref.table}" WHERE "_id" IN (${placeholders})${tenantFilter}`,
+      params
     );
     const map = new Map<string, any>();
     for (const f of found) map.set(f._id, f.label);

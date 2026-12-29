@@ -12,6 +12,7 @@
  */
 import { genId, round2 } from '@/lib/db/num';
 import { query } from '@/lib/db/pool';
+import { DEFAULT_TENANT } from '@/lib/db/tenant';
 
 export interface SettlementMeta {
   operatorId?: string;
@@ -61,11 +62,13 @@ export function deriveReceivable(sale: SaleAmounts) {
 export async function recalcSettlement(
   db: { query: (sql: string, params?: any[]) => Promise<any> },
   saleId: string,
-  meta?: SettlementMeta
+  meta?: SettlementMeta,
+  tenant: string = DEFAULT_TENANT
 ) {
   const res = await db.query(
-    `SELECT "totalAmount","paidAmount","returnDeducted","settledAmount" FROM "sales" WHERE "_id" = $1 AND "removed" = false`,
-    [saleId]
+    `SELECT "totalAmount","paidAmount","returnDeducted","settledAmount"
+     FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+    [saleId, tenant]
   );
   const row: SaleAmounts | undefined = Array.isArray(res) ? res[0] : res?.rows?.[0];
   if (!row) return null;
@@ -84,13 +87,14 @@ export async function recalcSettlement(
   if (target !== oldSettled) {
     await db.query(
       `UPDATE "sales" SET "settledAmount" = $2, "settlementStatus" = $3, "updated" = now()
-       WHERE "_id" = $1 AND "removed" = false`,
-      [saleId, target, settlementStatus]
+       WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4`,
+      [saleId, target, settlementStatus, tenant]
     );
   } else {
     await db.query(
-      `UPDATE "sales" SET "settlementStatus" = $2, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
-      [saleId, settlementStatus]
+      `UPDATE "sales" SET "settlementStatus" = $2, "updated" = now()
+       WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+      [saleId, settlementStatus, tenant]
     );
   }
   // 核销额变动留痕：下调补负数流水（退货冲减/收款冲销），回升补正数流水（冲减反向回退），
@@ -99,15 +103,15 @@ export async function recalcSettlement(
   if (Math.abs(delta) > 0.005) {
     await db.query(
       `INSERT INTO "receivablesettlements"
-       ("_id","removed","createdBy","sale","amount","note","date","updated","created")
-       VALUES ($1,false,$2,$3,$4,$5,now(),now(),now())`,
-      [genId(), meta?.operatorId || null, saleId, delta, meta?.note || (delta < 0 ? '应收调整，核销额回退' : '应收调整，核销额恢复')]
+       ("_id","removed","tenant_id","createdBy","sale","amount","note","date","updated","created")
+       VALUES ($1,false,$2,$3,$4,$5,$6,now(),now(),now())`,
+      [genId(), tenant, meta?.operatorId || null, saleId, delta, meta?.note || (delta < 0 ? '应收调整，核销额回退' : '应收调整，核销额恢复')]
     );
   }
   return { ...d, settledAmount: target, settlementStatus };
 }
 
 /** 单次查询版本（非事务场景），与 recalcSettlement 同口径并自动补流水 */
-export async function recalcSettlementById(saleId: string, meta?: SettlementMeta) {
-  return recalcSettlement({ query }, saleId, meta);
+export async function recalcSettlementById(saleId: string, meta?: SettlementMeta, tenant: string = DEFAULT_TENANT) {
+  return recalcSettlement({ query }, saleId, meta, tenant);
 }

@@ -105,6 +105,33 @@ export async function loginServerAdmin(
   return { token: sign(identity, 'db'), identity };
 }
 
+/**
+ * 仅使用部署环境变量里的服务端管理凭据登录。
+ *
+ * 与 loginServerAdmin 的差异：不回退查询 admins / adminpasswords 表，
+ * 因此与 ERP 业务账号完全隔离。供后端站点自带的 /admin 管理页使用。
+ */
+export async function loginServerAdminEnvOnly(
+  username: string,
+  password: string
+): Promise<{ token: string; identity: ServerAdminIdentity }> {
+  const account = String(username || '').trim();
+  const envToken = tryEnvLogin(account, String(password || ''));
+  if (!envToken) {
+    throw Object.assign(new Error('服务端管理凭据不正确'), { status: 403 });
+  }
+  return {
+    token: envToken,
+    identity: {
+      id: 'env-server-admin',
+      name: 'Server Admin',
+      email: account,
+      role: 'owner',
+      via: 'env',
+    },
+  };
+}
+
 export function requireServerAdmin(req: Request): ServerAdminIdentity | null {
   const header = req.headers.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';

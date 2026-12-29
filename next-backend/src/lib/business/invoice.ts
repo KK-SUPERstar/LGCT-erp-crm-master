@@ -13,6 +13,7 @@ import { NextResponse } from 'next/server';
 import { withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
+import { resolveTenant } from '@/lib/db/tenant';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -80,6 +81,7 @@ function calcTotals(items: InvoiceItem[], taxRateRaw: any, discountRaw: any) {
 /** 新建发票 */
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const client = body.client;
   const items: InvoiceItem[] = body.items;
 
@@ -114,17 +116,19 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   try {
     return await withTransaction(async (tx) => {
       const last = await tx.query(
-        `SELECT "number" FROM "invoices" ORDER BY "number" DESC NULLS LAST LIMIT 1`
+        `SELECT "number" FROM "invoices" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
+        [tenant]
       );
       const number = await allocateNumber('invoice', Number(last.rows[0]?.number) || 0);
       const id = genId();
 
       await tx.query(
         `INSERT INTO "invoices"
-         ("_id","removed","createdBy","number","year","date","expiredDate","client","items","taxRate","subTotal","taxTotal","total","currency","credit","discount","paymentStatus","status","notes","files","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,0,$14,'unpaid','draft',$15,$16::jsonb,now(),now())`,
+         ("_id","removed","tenant_id","createdBy","number","year","date","expiredDate","client","items","taxRate","subTotal","taxTotal","total","currency","credit","discount","paymentStatus","status","notes","files","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,0,$15,'unpaid','draft',$16,$17::jsonb,now(),now())`,
         [
           id,
+          tenant,
           ctx.admin._id,
           number,
           date.getFullYear(),
@@ -143,7 +147,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         ]
       );
 
-      const created = await tx.query(`SELECT * FROM "invoices" WHERE "_id" = $1`, [id]);
+      const created = await tx.query(
+        `SELECT * FROM "invoices" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      );
       return ok(created.rows[0], `发票创建成功，合计 ${total}`);
     });
   } catch (err: any) {
@@ -155,12 +162,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 export async function update(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
 
   try {
     return await withTransaction(async (tx) => {
       const existing = await tx.query(
-        `SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
-        [id]
+        `SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+        [id, tenant]
       );
       if (!existing.rows.length) return fail('未找到该发票', 404);
       const row = existing.rows[0];
@@ -222,13 +230,19 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
       if (sets.length) {
         values.push(new Date());
         sets.push(`"updated" = $${values.length}`);
+        values.push(tenant);
+        const tenantParam = values.length;
         await tx.query(
-          `UPDATE "invoices" SET ${sets.join(', ')} WHERE "_id" = $1 AND "removed" = false`,
+          `UPDATE "invoices" SET ${sets.join(', ')}
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $${tenantParam}`,
           values
         );
       }
 
-      const updated = await tx.query(`SELECT * FROM "invoices" WHERE "_id" = $1`, [id]);
+      const updated = await tx.query(
+        `SELECT * FROM "invoices" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      );
       return ok(updated.rows[0], '发票更新成功');
     });
   } catch (err: any) {

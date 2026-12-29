@@ -7,36 +7,38 @@ import { NextResponse } from 'next/server';
 import { query } from '@/lib/db/pool';
 import { ok } from '@/lib/http/response';
 import { round2 } from '@/lib/db/num';
+import { resolveTenant } from '@/lib/db/tenant';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const from = ctx.req.nextUrl.searchParams.get('from');
-  const dateWhere = from ? `AND "date" >= $1` : '';
-  const dateVal = from ? [new Date(from)] : [];
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const dateWhere = from ? `AND "date" >= $2` : '';
+  const dateParams = from ? [tenant, new Date(from)] : [tenant];
 
   const [sales, invoices, payments, paymentouts, expenses, otherincomes, purchases, purchaseReturns, products, clients, suppliers] =
     await Promise.all([
       query(`SELECT s.*, c."name" AS "clientName" FROM "sales" s
-             LEFT JOIN "clients" c ON c."_id" = s."client"
-             WHERE s."removed" = false AND s."status" <> 'cancelled'`),
+             LEFT JOIN "clients" c ON c."_id" = s."client" AND c."tenant_id" = s."tenant_id"
+             WHERE s."removed" = false AND s."status" <> 'cancelled' AND s."tenant_id" = $1`, [tenant]),
       query(`SELECT i.*, c."name" AS "clientName" FROM "invoices" i
-             LEFT JOIN "clients" c ON c."_id" = i."client"
-             WHERE i."removed" = false AND i."status" NOT IN ('cancelled','refunded')`),
-      query(`SELECT * FROM "payments" WHERE "removed" = false ${dateWhere}`, dateVal),
+             LEFT JOIN "clients" c ON c."_id" = i."client" AND c."tenant_id" = i."tenant_id"
+             WHERE i."removed" = false AND i."status" NOT IN ('cancelled','refunded') AND i."tenant_id" = $1`, [tenant]),
+      query(`SELECT * FROM "payments" WHERE "removed" = false AND "tenant_id" = $1 ${dateWhere}`, dateParams),
       query(`SELECT po.*, s."name" AS "supplierName" FROM "paymentouts" po
-             LEFT JOIN "suppliers" s ON s."_id" = po."supplier"
-             WHERE po."removed" = false ${dateWhere}`, dateVal),
-      query(`SELECT * FROM "expenses" WHERE "removed" = false ${dateWhere}`, dateVal),
-      query(`SELECT * FROM "otherincomes" WHERE "removed" = false ${dateWhere}`, dateVal),
+             LEFT JOIN "suppliers" s ON s."_id" = po."supplier" AND s."tenant_id" = po."tenant_id"
+             WHERE po."removed" = false AND po."tenant_id" = $1 ${dateWhere}`, dateParams),
+      query(`SELECT * FROM "expenses" WHERE "removed" = false AND "tenant_id" = $1 ${dateWhere}`, dateParams),
+      query(`SELECT * FROM "otherincomes" WHERE "removed" = false AND "tenant_id" = $1 ${dateWhere}`, dateParams),
       query(`SELECT p.*, s."name" AS "supplierName" FROM "purchases" p
-             LEFT JOIN "suppliers" s ON s."_id" = p."supplier"
-             WHERE p."removed" = false AND p."status" = 'received'`),
+             LEFT JOIN "suppliers" s ON s."_id" = p."supplier" AND s."tenant_id" = p."tenant_id"
+             WHERE p."removed" = false AND p."status" = 'received' AND p."tenant_id" = $1`, [tenant]),
       query(`SELECT r.*, s."name" AS "supplierName" FROM "purchasereturns" r
-             LEFT JOIN "suppliers" s ON s."_id" = r."supplier"
-             WHERE r."removed" = false`),
-      query(`SELECT * FROM "products" WHERE "removed" = false`),
-      query(`SELECT * FROM "clients" WHERE "removed" = false`),
-      query(`SELECT * FROM "suppliers" WHERE "removed" = false`),
+             LEFT JOIN "suppliers" s ON s."_id" = r."supplier" AND s."tenant_id" = r."tenant_id"
+             WHERE r."removed" = false AND r."tenant_id" = $1`, [tenant]),
+      query(`SELECT * FROM "products" WHERE "removed" = false AND "tenant_id" = $1`, [tenant]),
+      query(`SELECT * FROM "clients" WHERE "removed" = false AND "tenant_id" = $1`, [tenant]),
+      query(`SELECT * FROM "suppliers" WHERE "removed" = false AND "tenant_id" = $1`, [tenant]),
     ]);
 
   // 往来单位应收应付

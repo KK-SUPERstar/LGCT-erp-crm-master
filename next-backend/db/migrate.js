@@ -178,6 +178,25 @@ const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS "idx_payments_tenant" ON "payments" ("tenant_id", "sale")`,
     ],
   },
+  {
+    version: '003_receivablesettlements_tenant',
+    label: '核销流水表 tenant_id 列 + 索引（补齐 002 遗漏）',
+    sqls: [
+      `CREATE TABLE IF NOT EXISTS "receivablesettlements" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "createdBy" VARCHAR(64),
+        "sale" VARCHAR(64),
+        "amount" NUMERIC(18,4) DEFAULT 0,
+        "note" VARCHAR(512),
+        "date" TIMESTAMPTZ,
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `ALTER TABLE "receivablesettlements" ADD COLUMN IF NOT EXISTS "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default'`,
+      `CREATE INDEX IF NOT EXISTS "idx_receivablesettlements_tenant" ON "receivablesettlements" ("tenant_id", "sale", "created" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

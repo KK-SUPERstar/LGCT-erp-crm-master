@@ -1,8 +1,11 @@
 /**
  * 供应商报价审核：通过后把报价落到商品成本价，并写一条调价历史。
+ *
+ * 多租户：报价、商品与调价历史均限定在当前租户；审批中心调用时显式传 tenant。
  */
 import { NextResponse } from 'next/server';
 import { query, queryOne, execute } from '@/lib/db/pool';
+import { resolveTenant, DEFAULT_TENANT } from '@/lib/db/tenant';
 import { genId, round2 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
@@ -17,22 +20,24 @@ import type { Ctx } from '@/lib/http/crudHandler';
 export async function applyApprovedPrice(
   quoteId: string,
   adminId: string,
-  tx?: { query: (sql: string, params?: any[]) => Promise<any> }
+  tx?: { query: (sql: string, params?: any[]) => Promise<any> },
+  tenant: string = DEFAULT_TENANT
 ) {
   // 事务内走同一连接（审批中心调用），否则走连接池（review 直连路径），保证两条路径口径一致
   const run = async (sql: string, params: any[] = []) =>
     tx ? (await tx.query(sql, params)).rows : await query(sql, params);
 
   const quoteList = await run(
-    `SELECT * FROM "supplierprices" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
-    [quoteId]
+    `SELECT * FROM "supplierprices" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [quoteId, tenant]
   );
   const quote: any = quoteList[0];
   if (!quote?.product) return null;
 
   const productList = await run(
-    `SELECT "_id", "name", "costPrice", "retailPrice" FROM "products" WHERE "_id" = $1 AND "removed" = false`,
-    [quote.product]
+    `SELECT "_id", "name", "costPrice", "retailPrice" FROM "products"
+     WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+    [quote.product, tenant]
   );
   const product: any = productList[0];
   if (!product) return null;
@@ -53,13 +58,16 @@ export async function applyApprovedPrice(
   const setCost = cost > 0 ? `"costPrice" = ${cost}` : '';
   const setRetail = retail > 0 ? `"retailPrice" = ${retail}, "unitPrice" = ${retail}` : '';
   const sets = [setCost, setRetail].filter(Boolean).join(', ');
-  await run(`UPDATE "products" SET ${sets}, "updated" = now() WHERE "_id" = $1`, [product._id]);
+  await run(
+    `UPDATE "products" SET ${sets}, "updated" = now() WHERE "_id" = $1 AND "tenant_id" = $2`,
+    [product._id, tenant]
+  );
 
   for (const ch of changes) {
     await run(
-      `INSERT INTO "pricechanges" ("_id","removed","product","productName","field","oldValue","newValue","source","reason","operator","updated","created")
-       VALUES ($1,false,$2,$3,$4,$5,$6,'supplierQuote',$7,$8,now(),now())`,
-      [genId(), product._id, product.name || null, ch.field, ch.oldValue, ch.newValue, `供应商报价单 ${quoteId} 审核通过`, adminId]
+      `INSERT INTO "pricechanges" ("_id","removed","tenant_id","product","productName","field","oldValue","newValue","source","reason","operator","updated","created")
+       VALUES ($1,false,$2,$3,$4,$5,$6,$7,'supplierQuote',$8,$9,now(),now())`,
+      [genId(), tenant, product._id, product.name || null, ch.field, ch.oldValue, ch.newValue, `供应商报价单 ${quoteId} 审核通过`, adminId]
     );
   }
 
@@ -69,16 +77,20 @@ export async function applyApprovedPrice(
 export async function review(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
   await execute(
     `UPDATE "supplierprices" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4, "updated" = now()
-     WHERE "_id" = $1 AND "removed" = false`,
-    [id, status, ctx.admin._id, body.note || null]
+     WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
+    [id, status, ctx.admin._id, body.note || null, tenant]
   );
 
-  const landed = status === 'approved' ? await applyApprovedPrice(id, ctx.admin._id) : null;
+  const landed = status === 'approved' ? await applyApprovedPrice(id, ctx.admin._id, undefined, tenant) : null;
 
-  const row = await queryOne(`SELECT * FROM "supplierprices" WHERE "_id" = $1`, [id]);
+  const row = await queryOne(
+    `SELECT * FROM "supplierprices" WHERE "_id" = $1 AND "tenant_id" = $2`,
+    [id, tenant]
+  );
   const msg =
     status === 'approved'
       ? landed

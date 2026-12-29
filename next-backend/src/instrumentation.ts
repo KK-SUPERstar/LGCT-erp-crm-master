@@ -8,7 +8,12 @@
  * 否则 fail-fast 报错并提示执行 npm run db:migrate —— 防止「源码修复了但运行库没跑迁移」
  * 的源码/运行态漂移（历史事故：tenant_id 列缺失导致核心 CRUD 全线 500）。
  */
-const REQUIRED_MIGRATIONS = ['000_baseline', '001_order_number_unique', '002_tenant_isolation'];
+const REQUIRED_MIGRATIONS = [
+  '000_baseline',
+  '001_order_number_unique',
+  '002_tenant_isolation',
+  '003_receivablesettlements_tenant',
+];
 
 async function assertSchemaReady(): Promise<void> {
   const { query } = await import('@/lib/db/pool');

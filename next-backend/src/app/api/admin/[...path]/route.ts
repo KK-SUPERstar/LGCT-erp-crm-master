@@ -13,6 +13,8 @@ import {
   GRANTABLE_MODULES, ROLE_DEFAULT, normalizePermissions, isCustomMode, resolvePermissions,
   resolveActions,
 } from '@/lib/permissions';
+import { sanitizeTenant } from '@/lib/db/tenant';
+import { effectiveModulesForTenant, getTenantRuntimeSummary } from '@/lib/tenant-runtime';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,11 +50,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   if (path[0] === 'me') {
     const row = await queryOne(`SELECT * FROM "admins" WHERE "_id" = $1 AND "removed" = false`, [admin._id]);
     if (!row) return notFound();
+    const tenantId = sanitizeTenant((row as any).tenant_id ?? admin.tenantId);
     return ok({
       _id: row._id, name: row.name, surname: row.surname, email: row.email,
       role: row.role, photo: row.photo, enabled: row.enabled,
       permissions: row.permissions || [], permissionMode: row.permissionMode,
-      modules: resolvePermissions(row), actions: resolveActions(row),
+      modules: effectiveModulesForTenant(tenantId, resolvePermissions(row)),
+      actions: resolveActions(row),
+      tenantRuntime: getTenantRuntimeSummary(tenantId),
     });
   }
 

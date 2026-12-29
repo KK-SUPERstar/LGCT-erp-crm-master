@@ -1,8 +1,11 @@
 /**
  * 商品业务逻辑：新品审核、提交价格审核、库存告警、批量导入。
+ *
+ * 多租户：商品与供应商引用查询均限定在当前租户。
  */
 import { NextResponse } from 'next/server';
 import { query, queryOne, execute } from '@/lib/db/pool';
+import { resolveTenant } from '@/lib/db/tenant';
 import { genId, round2 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
@@ -19,11 +22,15 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, TEXT_GUARD_FIELDS);
   if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const name = String(body.name || '').trim();
   if (!name) return fail('请输入商品名称', 400);
   const barcode = String(body.barcode || '').trim();
   if (barcode) {
-    const dup = await queryOne(`SELECT "_id" FROM "products" WHERE "barcode" = $1 AND "removed" = false LIMIT 1`, [barcode]);
+    const dup = await queryOne(
+      `SELECT "_id" FROM "products" WHERE "barcode" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+      [barcode, tenant]
+    );
     if (dup) return fail(`条码 ${barcode} 已被其他商品占用`, 400);
   }
 
@@ -31,11 +38,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const image = String(body.image || '').trim() || null;
   await execute(
     `INSERT INTO "products"
-       ("_id","removed","name","barcode","category","unit","supplier","minStock","description","image",
+       ("_id","removed","tenant_id","name","barcode","category","unit","supplier","minStock","description","image",
         "costPrice","retailPrice","stock","createdBy","updated","created")
-     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12,now(),now())`,
+     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,now(),now())`,
     [
       id,
+      tenant,
       name,
       barcode || null,
       body.category || null,
@@ -49,7 +57,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       ctx.admin._id,
     ]
   );
-  const row = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1`, [id]);
+  const row = await queryOne(
+    `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
+    [id, tenant]
+  );
   return ok(row, '商品创建成功');
 }
 
@@ -62,15 +73,19 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, TEXT_GUARD_FIELDS);
   if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
-  const current = await queryOne<any>(`SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [id]);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const current = await queryOne<any>(
+    `SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [id, tenant]
+  );
   if (!current) return fail('未找到该商品', 404);
 
   if (body.name !== undefined && !String(body.name || '').trim()) return fail('商品名称不能为空', 400);
   const barcode = body.barcode !== undefined ? String(body.barcode || '').trim() : undefined;
   if (barcode) {
     const dup = await queryOne(
-      `SELECT "_id" FROM "products" WHERE "barcode" = $1 AND "removed" = false AND "_id" <> $2 LIMIT 1`,
-      [barcode, id]
+      `SELECT "_id" FROM "products" WHERE "barcode" = $1 AND "removed" = false AND "_id" <> $2 AND "tenant_id" = $3 LIMIT 1`,
+      [barcode, id, tenant]
     );
     if (dup) return fail(`条码 ${barcode} 已被其他商品占用`, 400);
   }
@@ -92,7 +107,12 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
   }
   values.unshift(id);
   if (sets.length) {
-    await execute(`UPDATE "products" SET ${sets.join(', ')}, "updated" = now() WHERE "_id" = $1`, values);
+    values.push(tenant);
+    await execute(
+      `UPDATE "products" SET ${sets.join(', ')}, "updated" = now()
+       WHERE "_id" = $1 AND "tenant_id" = $${values.length}`,
+      values
+    );
   }
 
   const nextCost = body.costPrice !== undefined ? round2(body.costPrice) : Number(current.costPrice || 0);
@@ -105,23 +125,27 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
     await execute(
       `UPDATE "products" SET "pendingCostPrice" = $2, "pendingRetailPrice" = $3,
          "auditStatus" = 'pending', "updated" = now()
-       WHERE "_id" = $1`,
-      [id, nextCost, nextRetail]
+       WHERE "_id" = $1 AND "tenant_id" = $4`,
+      [id, nextCost, nextRetail, tenant]
     );
   }
 
-  const row = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1`, [id]);
+  const row = await queryOne(
+    `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
+    [id, tenant]
+  );
   return ok(row, priceChanged ? '商品已保存，价格变更已提交审核' : '商品已保存');
 }
 
 export async function review(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
   await execute(
     `UPDATE "products" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4, "updated" = now()
-     WHERE "_id" = $1 AND "removed" = false`,
-    [id, status, ctx.admin._id, body.note || null]
+     WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
+    [id, status, ctx.admin._id, body.note || null, tenant]
   );
   // 审核通过时把待审价格落到正式价格；无论通过或驳回都清空待审价
   if (status === 'approved') {
@@ -131,38 +155,48 @@ export async function review(ctx: Ctx): Promise<NextResponse> {
          "retailPrice" = CASE WHEN COALESCE("pendingRetailPrice",0) > 0 THEN "pendingRetailPrice" ELSE "retailPrice" END,
          "pendingCostPrice" = 0, "pendingRetailPrice" = 0,
          "updated" = now()
-       WHERE "_id" = $1`,
-      [id]
+       WHERE "_id" = $1 AND "tenant_id" = $2`,
+      [id, tenant]
     );
   } else {
     await execute(
-      `UPDATE "products" SET "pendingCostPrice" = 0, "pendingRetailPrice" = 0, "updated" = now() WHERE "_id" = $1`,
-      [id]
+      `UPDATE "products" SET "pendingCostPrice" = 0, "pendingRetailPrice" = 0, "updated" = now()
+       WHERE "_id" = $1 AND "tenant_id" = $2`,
+      [id, tenant]
     );
   }
-  const row = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1`, [id]);
+  const row = await queryOne(
+    `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
+    [id, tenant]
+  );
   return ok(row, status === 'approved' ? '商品审核通过' : '商品已驳回');
 }
 
 export async function submitPrice(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   await execute(
     `UPDATE "products" SET
        "pendingCostPrice" = $2, "pendingRetailPrice" = $3, "auditStatus" = 'pending', "updated" = now()
-     WHERE "_id" = $1 AND "removed" = false`,
-    [id, round2(body.costPrice), round2(body.retailPrice)]
+     WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4`,
+    [id, round2(body.costPrice), round2(body.retailPrice), tenant]
   );
-  const row = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1`, [id]);
+  const row = await queryOne(
+    `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
+    [id, tenant]
+  );
   return ok(row, '价格已提交审核');
 }
 
 export async function stockAlert(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const rows = await query(
-    `SELECT * FROM "products" WHERE "removed" = false
+    `SELECT * FROM "products" WHERE "removed" = false AND "tenant_id" = $1
        AND COALESCE("minStock",0) > 0
        AND COALESCE("stock",0) <= COALESCE("minStock",0)
-     ORDER BY (COALESCE("minStock",0) - COALESCE("stock",0)) DESC`
+     ORDER BY (COALESCE("minStock",0) - COALESCE("stock",0)) DESC`,
+    [tenant]
   );
   return ok(rows);
 }
@@ -170,6 +204,7 @@ export async function stockAlert(ctx: Ctx): Promise<NextResponse> {
 export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const items: any[] = body.items || [];
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const created: string[] = [];
   let autoCreated = 0;
   const failures: { row: number; barcode: string; reason: string }[] = [];
@@ -181,8 +216,8 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
     if (!key) return '';
     if (supplierCache.has(key)) return supplierCache.get(key)!;
     const row = await queryOne<{ _id: string }>(
-      `SELECT "_id" FROM "suppliers" WHERE upper("code") = $1 AND "removed" = false LIMIT 1`,
-      [key]
+      `SELECT "_id" FROM "suppliers" WHERE upper("code") = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+      [key, tenant]
     );
     const id = row?._id || null;
     supplierCache.set(key, id);
@@ -204,14 +239,18 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
       }
     }
 
-    let product = await queryOne(`SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false LIMIT 1`, [barcode]);
+    let product = await queryOne(
+      `SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+      [barcode, tenant]
+    );
     if (!product) {
       const pid = genId();
       try {
         await execute(
-          `INSERT INTO "products" ("_id","removed","name","barcode","supplier","stock","costPrice","retailPrice","createdBy","updated","created")
-           VALUES ($1,false,$2,$3,$4,0,$5,$6,$7,now(),now())`,
-          [pid, (it.name || '').trim() || barcode, barcode, supplier || null, round2(it.costPrice), round2(it.retailPrice), ctx.admin._id]
+          `INSERT INTO "products"
+           ("_id","removed","tenant_id","name","barcode","supplier","stock","costPrice","retailPrice","createdBy","updated","created")
+           VALUES ($1,false,$2,$3,$4,$5,0,$6,$7,$8,now(),now())`,
+          [pid, tenant, (it.name || '').trim() || barcode, barcode, supplier || null, round2(it.costPrice), round2(it.retailPrice), ctx.admin._id]
         );
         product = { _id: pid };
         autoCreated++;

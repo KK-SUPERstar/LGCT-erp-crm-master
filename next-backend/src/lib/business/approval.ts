@@ -10,6 +10,7 @@ import { query, withTransaction } from '@/lib/db/pool';
 import { ok, fail, forbidden } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { canAction } from '@/lib/permissions';
+import { resolveTenant } from '@/lib/db/tenant';
 import { applyApprovedPrice } from './supplierprice';
 import { rollbackInTx } from './salesreturn';
 import { recalcSettlement } from './settlement';
@@ -54,7 +55,7 @@ const SOURCES: Source[] = [
     pendingSql: `"priceAuditStatus" = 'pending'`,
     doneSql: `"priceAuditStatus" IN ('approved', 'rejected')`,
     stateField: 'priceAuditStatus',
-    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client"`,
+    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client" AND p."tenant_id" = t."tenant_id"`,
     partyField: 'name',
     actionLabel: '价格审核',
   },
@@ -66,7 +67,7 @@ const SOURCES: Source[] = [
     pendingSql: `"receivableStatus" = 'pending'`,
     doneSql: `"receivableStatus" IN ('confirmed', 'rejected')`,
     stateField: 'receivableStatus',
-    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client"`,
+    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client" AND p."tenant_id" = t."tenant_id"`,
     partyField: 'name',
     actionLabel: '应收确认',
   },
@@ -78,7 +79,7 @@ const SOURCES: Source[] = [
     pendingSql: `"auditStatus" = 'pending'`,
     doneSql: `"auditStatus" IN ('approved', 'rejected')`,
     stateField: 'auditStatus',
-    partyJoin: `LEFT JOIN "suppliers" p ON p."_id" = t."supplier"`,
+    partyJoin: `LEFT JOIN "suppliers" p ON p."_id" = t."supplier" AND p."tenant_id" = t."tenant_id"`,
     partyField: 'name',
     actionLabel: '采购审核',
   },
@@ -90,7 +91,7 @@ const SOURCES: Source[] = [
     pendingSql: `"status" = 'pending'`,
     doneSql: `"status" IN ('approved', 'rejected')`,
     stateField: 'status',
-    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client"`,
+    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client" AND p."tenant_id" = t."tenant_id"`,
     partyField: 'name',
     actionLabel: '报价审核',
   },
@@ -102,7 +103,7 @@ const SOURCES: Source[] = [
     pendingSql: `COALESCE("financeStatus", 'pending') = 'pending'`,
     doneSql: `"financeStatus" IN ('confirmed', 'rejected')`,
     stateField: 'financeStatus',
-    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client"`,
+    partyJoin: `LEFT JOIN "clients" p ON p."_id" = t."client" AND p."tenant_id" = t."tenant_id"`,
     partyField: 'name',
     actionLabel: '退货确认',
   },
@@ -123,11 +124,11 @@ const SOURCES: Source[] = [
     kind: 'supplierPrice',
     label: '供应商报价审核',
     table: 'supplierprices',
-    numberExpr: `COALESCE((SELECT pr."name" FROM "products" pr WHERE pr."_id" = t."product"), '—')`,
+    numberExpr: `COALESCE((SELECT pr."name" FROM "products" pr WHERE pr."_id" = t."product" AND pr."tenant_id" = t."tenant_id"), '—')`,
     pendingSql: `t."auditStatus" = 'pending'`,
     doneSql: `t."auditStatus" IN ('approved', 'rejected')`,
     stateField: 'auditStatus',
-    partyJoin: `LEFT JOIN "suppliers" p ON p."_id" = t."supplier"`,
+    partyJoin: `LEFT JOIN "suppliers" p ON p."_id" = t."supplier" AND p."tenant_id" = t."tenant_id"`,
     partyField: 'name',
     amountExpr: `COALESCE(t."costPrice", 0)`,
     actionLabel: '报价审核',
@@ -135,10 +136,10 @@ const SOURCES: Source[] = [
 ];
 
 /** 单表查询：统一成审批条目结构 */
-async function fetchSource(src: Source, tab: 'todo' | 'mine' | 'done', adminId: string) {
+async function fetchSource(src: Source, tab: 'todo' | 'mine' | 'done', adminId: string, tenant: string) {
   const cond =
-    tab === 'todo' ? src.pendingSql : tab === 'done' ? src.doneSql : `${src.pendingSql} AND t."createdBy" = $1`;
-  const params = tab === 'mine' ? [adminId] : [];
+    tab === 'todo' ? src.pendingSql : tab === 'done' ? src.doneSql : `${src.pendingSql} AND t."createdBy" = $2`;
+  const params = tab === 'mine' ? [tenant, adminId] : [tenant];
   const rows = await query(
     `SELECT t."_id" AS id,
             '${src.kind}' AS kind,
@@ -154,8 +155,8 @@ async function fetchSource(src: Source, tab: 'todo' | 'mine' | 'done', adminId: 
             t."updated" AS "updatedAt"
      FROM "${src.table}" t
      ${src.partyJoin}
-     LEFT JOIN "admins" a ON a."_id" = t."createdBy"
-     WHERE t."removed" = false AND ${cond}
+     LEFT JOIN "admins" a ON a."_id" = t."createdBy" AND a."tenant_id" = t."tenant_id"
+     WHERE t."removed" = false AND t."tenant_id" = $1 AND ${cond}
      ORDER BY t."created" DESC
      LIMIT 200`,
     params
@@ -170,7 +171,8 @@ async function fetchSource(src: Source, tab: 'todo' | 'mine' | 'done', adminId: 
 export async function list(ctx: Ctx): Promise<NextResponse> {
   const tabParam = ctx.req.nextUrl.searchParams.get('tab');
   const tab: 'todo' | 'mine' | 'done' = tabParam === 'mine' ? 'mine' : tabParam === 'done' ? 'done' : 'todo';
-  const results = await Promise.all(SOURCES.map((s) => fetchSource(s, tab, ctx.admin._id)));
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const results = await Promise.all(SOURCES.map((s) => fetchSource(s, tab, ctx.admin._id, tenant)));
   const items = results.flat().sort((a, b) => {
     const at = a.submittedAt ? new Date(a.submittedAt).getTime() : 0;
     const bt = b.submittedAt ? new Date(b.submittedAt).getTime() : 0;
@@ -180,7 +182,11 @@ export async function list(ctx: Ctx): Promise<NextResponse> {
 
   const counts = await Promise.all(
     SOURCES.map(async (s) => {
-      const r = await query(`SELECT COUNT(*)::int AS c FROM "${s.table}" t WHERE t."removed" = false AND ${s.pendingSql}`);
+      const r = await query(
+        `SELECT COUNT(*)::int AS c FROM "${s.table}" t
+         WHERE t."removed" = false AND t."tenant_id" = $1 AND ${s.pendingSql}`,
+        [tenant]
+      );
       return Number(r[0]?.c || 0);
     })
   );
@@ -196,43 +202,43 @@ const DECIDE_SQL: Record<Kind, { table: string; sql: string; field: string }> = 
     table: 'sales',
     field: 'priceAuditStatus',
     sql: `UPDATE "sales" SET "priceAuditStatus" = $2, "priceAuditBy" = $3, "priceAuditAt" = now(),
-          "priceAuditNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "priceAuditNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
   saleReceivable: {
     table: 'sales',
     field: 'receivableStatus',
     sql: `UPDATE "sales" SET "receivableStatus" = $2, "receivableConfirmedBy" = $3, "receivableConfirmedAt" = now(),
-          "receivableNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "receivableNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
   purchaseAudit: {
     table: 'purchases',
     field: 'auditStatus',
     sql: `UPDATE "purchases" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(),
-          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
   quoteReview: {
     table: 'quotes',
     field: 'status',
     sql: `UPDATE "quotes" SET "status" = $2, "reviewedBy" = $3, "reviewedAt" = now(),
-          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
   saleReturn: {
     table: 'salesreturns',
     field: 'financeStatus',
     sql: `UPDATE "salesreturns" SET "financeStatus" = $2, "financeBy" = $3, "financeAt" = now(),
-          "financeNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "financeNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
   productAudit: {
     table: 'products',
     field: 'auditStatus',
     sql: `UPDATE "products" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(),
-          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
   supplierPrice: {
     table: 'supplierprices',
     field: 'auditStatus',
     sql: `UPDATE "supplierprices" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(),
-          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false`,
+          "reviewNote" = $4, "updated" = now() WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
   },
 };
 
@@ -240,6 +246,7 @@ export async function decide(ctx: Ctx): Promise<NextResponse> {
   if (!canAction(ctx.admin, 'approve')) {
     return forbidden('当前角色没有「审核」权限，该操作仅财务或经授权账号可执行');
   }
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const body = await json(ctx.req);
   const kind = String(body?.kind || '') as Kind;
   const target = DECIDE_SQL[kind];
@@ -267,8 +274,8 @@ export async function decide(ctx: Ctx): Promise<NextResponse> {
       // 行锁 + 读取当前状态：所有联动写在同一事务内，任一失败整体回滚
       const cur = await tx.query(
         `SELECT "${target.field}" AS state, "createdBy" AS "createdBy"
-         FROM "${target.table}" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
-        [body.id]
+         FROM "${target.table}" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [body.id, tenant]
       );
       const row = cur.rows[0];
       if (!row) throw Object.assign(new Error('未找到该单据'), { status: 404 });
@@ -293,45 +300,65 @@ export async function decide(ctx: Ctx): Promise<NextResponse> {
       }
 
       // 写审核状态
-      await tx.query(target.sql, [body.id, status, ctx.admin._id, String(body?.note || '').trim() || null]);
+      await tx.query(target.sql, [body.id, status, ctx.admin._id, String(body?.note || '').trim() || null, tenant]);
 
       // 采购单驳回：单据同时作废（审核未通过不会收货，作废避免留悬单）
       if (kind === 'purchaseAudit' && action === 'reject') {
         await tx.query(
-          `UPDATE "purchases" SET "status" = 'cancelled', "updated" = now() WHERE "_id" = $1 AND "status" = 'pending'`,
-          [body.id]
+          `UPDATE "purchases" SET "status" = 'cancelled', "updated" = now()
+           WHERE "_id" = $1 AND "tenant_id" = $2 AND "status" = 'pending'`,
+          [body.id, tenant]
         );
       }
 
       // 退货：status 与财务态同步；驳回回滚库存 / 确认冲减原销售单应收
       if (kind === 'saleReturn') {
-        await tx.query(`UPDATE "salesreturns" SET "status" = $2::varchar WHERE "_id" = $1`, [body.id, status]);
+        await tx.query(
+          `UPDATE "salesreturns" SET "status" = $2::varchar WHERE "_id" = $1 AND "tenant_id" = $3`,
+          [body.id, status, tenant]
+        );
         if (action === 'reject') {
           // 与 salesreturn/finance 同口径、同事务原子：回滚失败则整体回滚，不留「驳回但库存未回滚」
-          await rollbackInTx(tx, String(body.id));
+          await rollbackInTx(tx, String(body.id), tenant);
         } else {
           const ret = (
-            await tx.query(`SELECT "sale", "totalAmount" FROM "salesreturns" WHERE "_id" = $1 LIMIT 1`, [body.id])
+            await tx.query(
+              `SELECT "sale", "totalAmount" FROM "salesreturns"
+               WHERE "_id" = $1 AND "tenant_id" = $2 LIMIT 1`,
+              [body.id, tenant]
+            )
           ).rows[0];
           if (ret?.sale) {
             await tx.query(
               `UPDATE "sales" SET "returnDeducted" = COALESCE("returnDeducted",0) + $2, "updated" = now()
-               WHERE "_id" = $1 AND "removed" = false`,
-              [ret.sale, Number(ret.totalAmount || 0)]
+               WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+              [ret.sale, Number(ret.totalAmount || 0), tenant]
             );
             const sale = (
-              await tx.query(`SELECT "totalAmount", "paidAmount", "returnDeducted" FROM "sales" WHERE "_id" = $1`, [ret.sale])
+              await tx.query(
+                `SELECT "totalAmount", "paidAmount", "returnDeducted" FROM "sales"
+                 WHERE "_id" = $1 AND "tenant_id" = $2`,
+                [ret.sale, tenant]
+              )
             ).rows[0];
             if (sale) {
               const paid = Number(sale.paidAmount || 0);
               const base = Number(sale.totalAmount || 0) - Number(sale.returnDeducted || 0);
               const paymentStatus = base <= 0 ? 'paid' : paid >= base - 0.005 ? 'paid' : paid > 0 ? 'partially' : 'unpaid';
-              await tx.query(`UPDATE "sales" SET "paymentStatus" = $2 WHERE "_id" = $1`, [ret.sale, paymentStatus]);
+              await tx.query(
+                `UPDATE "sales" SET "paymentStatus" = $2 WHERE "_id" = $1 AND "tenant_id" = $3`,
+                [ret.sale, paymentStatus, tenant]
+              );
               // 退货冲减后重算核销额（事务内），负数流水自动补写，防止「应收已减、核销未退」
-              await recalcSettlement(tx, ret.sale, {
-                operatorId: ctx.admin._id,
-                note: '销售退货确认，冲减应收回退核销',
-              });
+              await recalcSettlement(
+                tx,
+                ret.sale,
+                {
+                  operatorId: ctx.admin._id,
+                  note: '销售退货确认，冲减应收回退核销',
+                },
+                tenant
+              );
             }
           }
         }
@@ -345,14 +372,14 @@ export async function decide(ctx: Ctx): Promise<NextResponse> {
              "retailPrice" = CASE WHEN COALESCE("pendingRetailPrice",0) > 0 THEN "pendingRetailPrice" ELSE "retailPrice" END,
              "pendingCostPrice" = 0, "pendingRetailPrice" = 0,
              "updated" = now()
-           WHERE "_id" = $1`,
-          [body.id]
+           WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [body.id, tenant]
         );
       }
 
       // 供应商报价通过：落成商品成本价并写调价历史（同事务）
       if (kind === 'supplierPrice' && action === 'approve') {
-        await applyApprovedPrice(String(body.id), ctx.admin._id, tx);
+        await applyApprovedPrice(String(body.id), ctx.admin._id, tx, tenant);
       }
 
       return ok({ id: body.id, kind, state: status }, action === 'approve' ? '已通过审批' : '已驳回');

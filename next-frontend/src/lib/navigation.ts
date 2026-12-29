@@ -24,6 +24,16 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+export interface TenantRuntimeSummary {
+  tenantId: string;
+  enforced: boolean;
+  status?: string;
+  enabledModules: string[] | null;
+  hiddenRoutes: string[];
+  frontendRoutes: string[];
+  jobs: string[];
+}
+
 export interface NavChild {
   title: string;
   href: string;
@@ -174,6 +184,15 @@ export function findBreadcrumb(pathname: string): string[] {
   };
   walk(NAV_ITEMS, []);
   return best ? (best as { trail: string[] }).trail : [];
+}
+
+/** 控制平面下发给租户的隐藏路由（如零售租户隐藏 opportunities、服务业隐藏 pos）。 */
+export function isHiddenRoute(pathname: string, hiddenRoutes?: string[] | null): boolean {
+  if (!hiddenRoutes?.length) return false;
+  return hiddenRoutes.some((route) => {
+    const base = route.startsWith('/') ? route : `/${route}`;
+    return pathname === base || pathname.startsWith(base + '/');
+  });
 }
 
 /**

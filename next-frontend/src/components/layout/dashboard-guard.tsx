@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore, useCan } from '@/store/auth';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
-import { findModuleForPath } from '@/lib/navigation';
+import { findModuleForPath, isHiddenRoute } from '@/lib/navigation';
 import { toast } from 'sonner';
 
 /** 所有角色都可访问的通用页面（个人资料、关于等） */
@@ -37,14 +37,11 @@ export function DashboardGuard({ children }: { children: React.ReactNode }) {
     return () => { alive = false; };
   }, [refreshMe]);
 
-  // 页面级模块权限校验
+  // 页面级模块权限校验：租户隐藏路由优先拒绝，其次校验「账号权限 ∩ 租户已开通模块」
   const requiredModule = findModuleForPath(pathname);
   const isPublic = PUBLIC_DASHBOARD_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'));
-  const allowed =
-    isPublic ||
-    !requiredModule ||
-    can(requiredModule) ||
-    current?.role === 'owner';
+  const hidden = isHiddenRoute(pathname, current?.tenantRuntime?.hiddenRoutes);
+  const allowed = isPublic || (!hidden && (!requiredModule || can(requiredModule)));
 
   useEffect(() => {
     if (!ready) return;
@@ -53,7 +50,7 @@ export function DashboardGuard({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!allowed) {
-      toast.error('当前账号没有访问该模块的权限');
+      toast.error('当前租户未开通该模块，或当前账号没有访问权限');
       // 统一跳到无权限说明页，解释原因而不是让人以为系统故障
       router.replace('/forbidden');
     }

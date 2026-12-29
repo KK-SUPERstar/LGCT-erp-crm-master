@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server';
 import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
+import { resolveTenant } from '@/lib/db/tenant';
 import { ok, fail } from '@/lib/http/response';
 import { json, qs } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -22,23 +23,25 @@ const PRODUCT_ID_SQL = `CASE WHEN jsonb_typeof(it->'product') = 'object' THEN it
 /** 退货单列表：带供应商名、关联采购单号、数量与明细行数 */
 export async function list(ctx: Ctx): Promise<NextResponse> {
   const params = qs(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const page = Math.max(1, Number(params.page) || 1);
   const size = Math.min(100, Math.max(1, Number(params.items) || 10));
   const countRow = await queryOne<any>(
     `SELECT COUNT(*)::int AS "count", COALESCE(SUM("totalAmount"),0) AS "amount"
-     FROM "purchasereturns" WHERE "removed" = false`
+     FROM "purchasereturns" WHERE "removed" = false AND "tenant_id" = $1`,
+    [tenant]
   );
   const rows = await query(
     `SELECT r."_id", r."number", r."date", r."totalAmount", r."note", r."items",
             r."supplier", s."name" AS "supplierName",
             r."purchase", p."number" AS "purchaseNumber"
      FROM "purchasereturns" r
-     LEFT JOIN "suppliers" s ON s."_id" = r."supplier"
-     LEFT JOIN "purchases" p ON p."_id" = r."purchase"
-     WHERE r."removed" = false
+     LEFT JOIN "suppliers" s ON s."_id" = r."supplier" AND s."tenant_id" = r."tenant_id"
+     LEFT JOIN "purchases" p ON p."_id" = r."purchase" AND p."tenant_id" = r."tenant_id"
+     WHERE r."removed" = false AND r."tenant_id" = $3
      ORDER BY r."date" DESC, r."created" DESC
      LIMIT $1 OFFSET $2`,
-    [size, (page - 1) * size]
+    [size, (page - 1) * size, tenant]
   );
   const flat = (rows as any[]).map((r) => {
     const items = Array.isArray(r.items) ? r.items : [];
@@ -62,10 +65,12 @@ export async function list(ctx: Ctx): Promise<NextResponse> {
 export async function eligible(ctx: Ctx): Promise<NextResponse> {
   const params = qs(ctx.req);
   const purchaseId = params.purchase;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   if (!purchaseId) return fail('请选择采购单', 400);
   const purchase = await queryOne<any>(
-    `SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false AND "status" = 'received' LIMIT 1`,
-    [purchaseId]
+    `SELECT * FROM "purchases"
+     WHERE "_id" = $1 AND "removed" = false AND "status" = 'received' AND "tenant_id" = $2 LIMIT 1`,
+    [purchaseId, tenant]
   );
   if (!purchase) return fail('未找到已入库的采购单', 404);
 
@@ -83,16 +88,17 @@ export async function eligible(ctx: Ctx): Promise<NextResponse> {
     `SELECT ${PRODUCT_ID_SQL} AS "productId", SUM((it->>'quantity')::numeric) AS "qty"
      FROM "purchasereturns" r
      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r."items",'[]'::jsonb)) it
-     WHERE r."purchase" = $1 AND r."removed" = false
+     WHERE r."purchase" = $1 AND r."removed" = false AND r."tenant_id" = $2
      GROUP BY ${PRODUCT_ID_SQL}`,
-    [purchaseId]
+    [purchaseId, tenant]
   );
   const returnedQty = new Map<string, number>();
   for (const r of returnedRows as any[]) returnedQty.set(String(r.productId), Number(r.qty) || 0);
 
   const products = await query(
-    `SELECT "_id", "name", "barcode" FROM "products" WHERE "_id" = ANY($1::text[])`,
-    [Array.from(purchased.keys())]
+    `SELECT "_id", "name", "barcode" FROM "products"
+     WHERE "_id" = ANY($1::text[]) AND "tenant_id" = $2`,
+    [Array.from(purchased.keys()), tenant]
   );
   const productMap = new Map((products as any[]).map((p) => [String(p._id), p]));
 
@@ -110,6 +116,7 @@ export async function eligible(ctx: Ctx): Promise<NextResponse> {
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const { supplier, items, date, note, purchase: purchaseId } = body;
   if (!supplier) return fail('请选择供货商');
   if (!purchaseId) return fail('采购退货必须关联一张已入库的采购单');
@@ -125,8 +132,14 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
     let product: any = null;
     const productId = productIdOf(it);
-    if (productId) product = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [productId]);
-    if (!product && it.barcode) product = await queryOne(`SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false LIMIT 1`, [it.barcode]);
+    if (productId) product = await queryOne(
+      `SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+      [productId, tenant]
+    );
+    if (!product && it.barcode) product = await queryOne(
+      `SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+      [it.barcode, tenant]
+    );
     if (!product) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '未找到商品' }); continue; }
 
     prepared.push({ productId: product._id, barcode: product.barcode || '', name: product.name, quantity, costPrice: 0, amount: 0 });
@@ -142,7 +155,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   try {
     return await withTransaction(async (tx) => {
       // 必须关联已入库采购单：退货金额才能冲减该单应付，商品与数量也才有据可查
-      const r = await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false AND "status" = 'received' LIMIT 1 FOR UPDATE`, [purchaseId]);
+      const r = await tx.query(
+        `SELECT * FROM "purchases"
+         WHERE "_id" = $1 AND "removed" = false AND "status" = 'received' AND "tenant_id" = $2
+         LIMIT 1 FOR UPDATE`,
+        [purchaseId, tenant]
+      );
       const linkedPurchase: any = r.rows[0];
       if (!linkedPurchase) throw Object.assign(new Error('未找到已入库的采购单，无法关联退货'), { status: 400 });
       // suppliers._id 等为 char(24) 定长，读出来可能带空格填充，比较前统一 trim
@@ -167,9 +185,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         `SELECT ${PRODUCT_ID_SQL} AS "productId", SUM((it->>'quantity')::numeric) AS "qty"
          FROM "purchasereturns" r
          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r."items",'[]'::jsonb)) it
-         WHERE r."purchase" = $1 AND r."removed" = false
+         WHERE r."purchase" = $1 AND r."removed" = false AND r."tenant_id" = $2
          GROUP BY ${PRODUCT_ID_SQL}`,
-        [linkedPurchase._id]
+        [linkedPurchase._id, tenant]
       );
       const returnedQty = new Map<string, number>();
       for (const row of returnedRows.rows as any[]) returnedQty.set(String(row.productId), Number(row.qty) || 0);
@@ -193,7 +211,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         throw Object.assign(new Error(`退货金额超过采购单 #${linkedPurchase.number} 可退余额 ${round2(Number(linkedPurchase.totalAmount) - alreadyReturned)} 元`), { status: 400 });
       }
 
-      const last = await tx.query(`SELECT "number" FROM "purchasereturns" ORDER BY "number" DESC NULLS LAST LIMIT 1`);
+      const last = await tx.query(
+        `SELECT "number" FROM "purchasereturns" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
+        [tenant]
+      );
       const number = await allocateNumber('purchaseReturn', Number(last.rows[0]?.number) || 0);
 
       // 原子扣减库存并回滚移动加权成本：新成本 =（原库存成本 − 退货数量 × 退货进价）/（原库存 − 退货数量）
@@ -207,8 +228,8 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
              END,
              "stock" = COALESCE("stock",0) - $2,
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND COALESCE("stock",0) >= $2`,
-          [p.productId, p.quantity, p.costPrice]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND COALESCE("stock",0) >= $2`,
+          [p.productId, p.quantity, p.costPrice, tenant]
         );
         if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`商品「${p.name}」库存不足，无法退货`), { status: 400 });
       }
@@ -219,34 +240,44 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }));
       await tx.query(
         `INSERT INTO "purchasereturns"
-         ("_id","removed","number","createdBy","supplier","purchase","date","items","totalAmount","note","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,now(),now())`,
-        [returnId, number, ctx.admin._id, supplier, linkedPurchase._id, docDate, JSON.stringify(itemsJson), returnTotal, note?.trim() || null]
+         ("_id","removed","tenant_id","number","createdBy","supplier","purchase","date","items","totalAmount","note","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,now(),now())`,
+        [returnId, tenant, number, ctx.admin._id, supplier, linkedPurchase._id, docDate, JSON.stringify(itemsJson), returnTotal, note?.trim() || null]
       );
 
       // 原子冲减采购单应付 returnedAmount
       if (linkedPurchase) {
         await tx.query(
-          `UPDATE "purchases" SET "returnedAmount" = COALESCE("returnedAmount",0) + $2, "updated" = now() WHERE "_id" = $1`,
-          [linkedPurchase._id, returnTotal]
+          `UPDATE "purchases" SET "returnedAmount" = COALESCE("returnedAmount",0) + $2, "updated" = now()
+           WHERE "_id" = $1 AND "tenant_id" = $3`,
+          [linkedPurchase._id, returnTotal, tenant]
         );
-        const p2 = (await tx.query(`SELECT * FROM "purchases" WHERE "_id" = $1`, [linkedPurchase._id])).rows[0];
+        const p2 = (await tx.query(
+          `SELECT * FROM "purchases" WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [linkedPurchase._id, tenant]
+        )).rows[0];
         const paid = round2(Number(p2.paidAmount));
         const payableBase = round2(Number(p2.totalAmount) - Number(p2.returnedAmount));
         const payableStatus = paid >= payableBase - 0.005 ? 'settled' : paid > 0 ? 'partial' : 'open';
-        await tx.query(`UPDATE "purchases" SET "payableStatus" = $2 WHERE "_id" = $1`, [linkedPurchase._id, payableStatus]);
+        await tx.query(
+          `UPDATE "purchases" SET "payableStatus" = $2 WHERE "_id" = $1 AND "tenant_id" = $3`,
+          [linkedPurchase._id, payableStatus, tenant]
+        );
       }
 
       for (const p of prepared) {
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,'out',$4,'purchaseReturn',$5,$6,$7,$8,$9,now(),now())`,
-          [genId(), ctx.admin._id, p.productId, p.quantity, returnId, number, p.costPrice, docDate, `采购退货单 #${number}`]
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,$4,'out',$5,'purchaseReturn',$6,$7,$8,$9,$10,now(),now())`,
+          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, returnId, number, p.costPrice, docDate, `采购退货单 #${number}`]
         );
       }
 
-      const created = await tx.query(`SELECT * FROM "purchasereturns" WHERE "_id" = $1`, [returnId]);
+      const created = await tx.query(
+        `SELECT * FROM "purchasereturns" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [returnId, tenant]
+      );
       return ok(created.rows[0], `采购退货单创建成功，合计 ${returnTotal}`);
     });
   } catch (err: any) {

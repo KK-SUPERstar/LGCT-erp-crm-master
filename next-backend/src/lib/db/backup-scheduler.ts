@@ -8,6 +8,7 @@
 import { readBackupConfig } from '@/lib/db/backup-config';
 import { runBackupJob } from '@/lib/db/backup-runner';
 import { isBackupSyncRunning } from '@/lib/db/backup-sync';
+import { isJobEnabledForTenant } from '@/lib/tenant-runtime';
 
 const CHECK_INTERVAL_MS = 60 * 1000;
 const LEGACY_HOUR = 2;
@@ -45,6 +46,10 @@ function shanghaiNow() {
 
 async function tick() {
   if (busy) return;
+  // 后台任务过滤：只有 tenant runtime bundle 的 jobs 包含该任务时才调度。
+  // 未命中快照（存量 default 租户）时 isJobEnabledForTenant 返回 true，保持既有行为。
+  const schedulerTenant = process.env.LGCT_DEFAULT_TENANT_ID || 'default';
+  if (!isJobEnabledForTenant(schedulerTenant, 'backup.scheduler')) return;
   busy = true;
   try {
     const cfg = await readBackupConfig();

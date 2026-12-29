@@ -9,6 +9,7 @@ import { genId } from '@/lib/db/num';
 import { jwtSecret } from './secret';
 import { readTokenFromCookie } from './cookie';
 import { sanitizeTenant } from '@/lib/db/tenant';
+import { effectiveModulesForTenant, getTenantRuntimeSummary } from '@/lib/tenant-runtime';
 
 export interface Admin {
   _id: string;
@@ -106,7 +107,8 @@ export async function login(input: LoginInput) {
   const isMatch = await bcrypt.compare((pw?.salt || '') + input.password, pw?.password || '');
   if (!isMatch || !admin.enabled) throw invalid();
 
-  const token = jwt.sign({ id: admin._id, tid: sanitizeTenant(admin.tenant_id) }, jwtSecret(), {
+  const tenantId = sanitizeTenant(admin.tenant_id);
+  const token = jwt.sign({ id: admin._id, tid: tenantId }, jwtSecret(), {
     expiresIn: input.remember ? REMEMBER_DAYS * 24 + 'h' : '24h',
   });
 
@@ -124,8 +126,9 @@ export async function login(input: LoginInput) {
     surname: admin.surname,
     role: admin.role,
     permissions: admin.permissions || [],
-    modules: resolvePermissions(admin),
+    modules: effectiveModulesForTenant(tenantId, resolvePermissions(admin)),
     allModules: MODULES,
+    tenantRuntime: getTenantRuntimeSummary(tenantId),
     email: admin.email,
     photo: admin.photo,
     token,

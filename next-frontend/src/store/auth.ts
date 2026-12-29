@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { post } from '@/lib/api';
+import type { TenantRuntimeSummary } from '@/lib/navigation';
 
 export interface AuthUser {
   _id: string;
@@ -14,6 +15,7 @@ export interface AuthUser {
   permissions?: string[];
   modules: string[];
   allModules: string[];
+  tenantRuntime?: TenantRuntimeSummary;
   token: string;
   maxAge?: number | null;
 }
@@ -103,6 +105,10 @@ export function useCan() {
   const current = useAuthStore((s) => s.current);
   return (mod: string): boolean => {
     if (!current) return false;
+    // 控制平面已下发租户 runtime 时，以「账号权限 ∩ 租户已开通模块」为准，owner 也不能越界
+    if (current.tenantRuntime?.enforced) {
+      return Boolean(current.modules?.includes(mod));
+    }
     if (current.role === 'owner') return true;
     if (mod === 'settings' || mod === 'staff') return false;
     const list = current.modules?.length

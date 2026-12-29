@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { NAV_ITEMS, type NavItem } from '@/lib/navigation';
+import { NAV_ITEMS, isHiddenRoute, type NavItem } from '@/lib/navigation';
 import { useAuthStore, useCan } from '@/store/auth';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -187,28 +187,49 @@ function NavRail({
   );
 }
 
+/** 按账号权限 + 租户隐藏路由递归过滤导航树 */
+function filterNavItems(
+  items: NavItem[],
+  can: (mod: string) => boolean,
+  hiddenRoutes: string[]
+): NavItem[] {
+  const out: NavItem[] = [];
+  for (const item of items) {
+    if (item.module && !can(item.module)) continue;
+    if (item.href && isHiddenRoute(item.href, hiddenRoutes)) continue;
+    if (item.children) {
+      const children = filterNavItems(item.children, can, hiddenRoutes);
+      if (!children.length && !item.href) continue;
+      out.push({ ...item, children });
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const can = useCan();
   const pathname = usePathname();
   const router = useRouter();
   const current = useAuthStore((s) => s.current);
   const logout = useAuthStore((s) => s.logout);
+  const hiddenRoutes = current?.tenantRuntime?.hiddenRoutes || [];
 
-  const visible = useMemo(() => {
-    return NAV_ITEMS.filter((i) => !i.module || can(i.module)).map((i) => ({
-      ...i,
-      children: i.children?.filter((c) => !c.module || can(c.module)),
-    }));
-  }, [can]);
+  const visible = useMemo(
+    () => filterNavItems(NAV_ITEMS, can, hiddenRoutes),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [can, hiddenRoutes.join('|')]
+  );
 
   const [activeKey, setActiveKey] = useState<string>(() => locateModule(pathname, visible));
 
   useEffect(() => {
-    setActiveKey(locateModule(pathname, NAV_ITEMS as NavItem[]));
+    setActiveKey(locateModule(pathname, visible));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+  }, [pathname, visible]);
 
-  const activeModule = visible.find((i) => i.title === activeKey);
+  const activeModule = visible.find((i) => i.title === activeKey) || visible[0];
 
   const handleSwitch = (item: NavItem) => {
     setActiveKey(item.title);

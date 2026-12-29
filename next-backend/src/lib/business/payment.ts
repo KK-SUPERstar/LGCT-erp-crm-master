@@ -8,6 +8,7 @@ import { queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
 import { toCents, centsToNumber, subCents } from '@/lib/db/money';
+import { resolveTenant } from '@/lib/db/tenant';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
@@ -15,6 +16,7 @@ import type { Ctx } from '@/lib/http/crudHandler';
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const amountCents = toCents(body.amount);
   const amount = centsToNumber(amountCents);
   const { invoice: invoiceId, sale: saleId } = body;
@@ -34,13 +36,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   try {
     return await withTransaction(async (tx) => {
-      const last = await tx.query(`SELECT "number" FROM "payments" ORDER BY "number" DESC NULLS LAST LIMIT 1`);
+      const last = await tx.query(
+        `SELECT "number" FROM "payments" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
+        [tenant]
+      );
       const number = await allocateNumber('payment', Number(last.rows[0]?.number) || 0);
 
       if (saleId) {
         const sale = await tx.query(
-          `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
-          [saleId]
+          `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+          [saleId, tenant]
         );
         const s = sale.rows[0];
         if (!s) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
@@ -60,9 +65,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         const paymentId = genId();
         await tx.query(
           `INSERT INTO "payments"
-           ("_id","removed","createdBy","number","client","sale","date","amount","paymentMode","currency","ref","description","updated","created")
-           VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,'NA',$9,$10,now(),now())`,
-          [paymentId, ctx.admin._id, number, body.client || (s.client && s.client._id) || s.client, saleId, date, amount, paymentMode, body.ref || null, body.description || null]
+           ("_id","removed","tenant_id","createdBy","number","client","sale","date","amount","paymentMode","currency","ref","description","updated","created")
+           VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'NA',$10,$11,now(),now())`,
+          [paymentId, tenant, ctx.admin._id, number, body.client || (s.client && s.client._id) || s.client, saleId, date, amount, paymentMode, body.ref || null, body.description || null]
         );
 
         // 原子累加 paidAmount（单条 UPDATE + 条件，防超收）
@@ -71,20 +76,29 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
              "paidAmount" = COALESCE("paidAmount",0) + $2,
              "payments" = COALESCE("payments",'[]'::jsonb) || to_jsonb($3::text),
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "status" <> 'cancelled'
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND "status" <> 'cancelled'
              AND COALESCE("paidAmount",0) + $2 <= COALESCE("totalAmount",0) - COALESCE("returnDeducted",0) + 0.005`,
-          [saleId, amount, paymentId]
+          [saleId, amount, paymentId, tenant]
         );
         if ((upd.rowCount ?? 0) === 0) {
-          await tx.query(`DELETE FROM "payments" WHERE "_id" = $1`, [paymentId]);
+          await tx.query(
+            `DELETE FROM "payments" WHERE "_id" = $1 AND "tenant_id" = $2`,
+            [paymentId, tenant]
+          );
           throw Object.assign(new Error('收款失败：该单可能已被其他收款记录占用，请刷新后重试'), { status: 400 });
         }
 
-        const s2 = (await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [saleId])).rows[0];
+        const s2 = (await tx.query(
+          `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [saleId, tenant]
+        )).rows[0];
         const paidCents = toCents(s2.paidAmount);
         const payableBaseCents = subCents(toCents(s2.totalAmount), toCents(s2.returnDeducted));
         const paymentStatus = paidCents >= payableBaseCents ? 'paid' : paidCents > 0 ? 'partially' : 'unpaid';
-        await tx.query(`UPDATE "sales" SET "paymentStatus" = $2 WHERE "_id" = $1`, [saleId, paymentStatus]);
+        await tx.query(
+          `UPDATE "sales" SET "paymentStatus" = $2 WHERE "_id" = $1 AND "tenant_id" = $3`,
+          [saleId, paymentStatus, tenant]
+        );
 
         // 自动核销：收款即把「已收款」认领为「已核销」，上限 = min(应收, 已收款)。
         // 台账不再需要人工点「回款核销」，核销流水仍保留用于对账/审计。
@@ -96,23 +110,29 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
           await tx.query(
             `UPDATE "sales" SET "settledAmount" = $2, "settlementStatus" = $3,
                "settledBy" = $4, "settledAt" = now(), "settledNote" = $5, "updated" = now()
-             WHERE "_id" = $1`,
-            [saleId, autoSettled, status, ctx.admin._id, `收款自动核销 #${number}`]
+             WHERE "_id" = $1 AND "tenant_id" = $6`,
+            [saleId, autoSettled, status, ctx.admin._id, `收款自动核销 #${number}`, tenant]
           );
           await tx.query(
             `INSERT INTO "receivablesettlements"
-             ("_id","removed","createdBy","sale","amount","note","date","updated","created")
-             VALUES ($1,false,$2,$3,$4,$5,now(),now(),now())`,
-            [genId(), ctx.admin._id, saleId, centsToNumber(autoSettledCents - settledBeforeCents), `收款自动核销 #${number}`]
+             ("_id","removed","tenant_id","createdBy","sale","amount","note","date","updated","created")
+             VALUES ($1,false,$2,$3,$4,$5,$6,now(),now(),now())`,
+            [genId(), tenant, ctx.admin._id, saleId, centsToNumber(autoSettledCents - settledBeforeCents), `收款自动核销 #${number}`]
           );
         }
 
-        const payment = (await tx.query(`SELECT * FROM "payments" WHERE "_id" = $1`, [paymentId])).rows[0];
+        const payment = (await tx.query(
+          `SELECT * FROM "payments" WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [paymentId, tenant]
+        )).rows[0];
         return ok({ ...payment, paymentStatus }, '销售单收款成功（已自动核销）');
       }
 
       // 发票收款
-      const inv = await tx.query(`SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [invoiceId]);
+      const inv = await tx.query(
+        `SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [invoiceId, tenant]
+      );
       const i = inv.rows[0];
       if (!i) throw Object.assign(new Error('未找到该发票'), { status: 404 });
       const maxAmount = round2(Number(i.total) - Number(i.discount) - Number(i.credit));
@@ -123,9 +143,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const paymentId = genId();
       await tx.query(
         `INSERT INTO "payments"
-         ("_id","removed","createdBy","number","client","invoice","date","amount","paymentMode","currency","ref","description","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,'NA',$9,$10,now(),now())`,
-        [paymentId, ctx.admin._id, number, body.client || (i.client && i.client._id) || i.client, invoiceId, date, amount, paymentMode, body.ref || null, body.description || null]
+         ("_id","removed","tenant_id","createdBy","number","client","invoice","date","amount","paymentMode","currency","ref","description","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'NA',$10,$11,now(),now())`,
+        [paymentId, tenant, ctx.admin._id, number, body.client || (i.client && i.client._id) || i.client, invoiceId, date, amount, paymentMode, body.ref || null, body.description || null]
       );
 
       // 原子累加 credit + 防超收
@@ -134,21 +154,33 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
            "credit" = COALESCE("credit",0) + $2,
            "payment" = COALESCE("payment",'[]'::jsonb) || to_jsonb($3::text),
            "updated" = now()
-         WHERE "_id" = $1 AND "removed" = false
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4
            AND COALESCE("credit",0) + $2 <= COALESCE("total",0) - COALESCE("discount",0) + 0.005`,
-        [invoiceId, amount, paymentId]
+        [invoiceId, amount, paymentId, tenant]
       );
       if ((upd.rowCount ?? 0) === 0) {
-        await tx.query(`DELETE FROM "payments" WHERE "_id" = $1`, [paymentId]);
+        await tx.query(
+          `DELETE FROM "payments" WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [paymentId, tenant]
+        );
         throw Object.assign(new Error('收款失败，请刷新后重试'), { status: 400 });
       }
 
-      const i2 = (await tx.query(`SELECT * FROM "invoices" WHERE "_id" = $1`, [invoiceId])).rows[0];
+      const i2 = (await tx.query(
+        `SELECT * FROM "invoices" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [invoiceId, tenant]
+      )).rows[0];
       const credit = round2(Number(i2.credit));
       const paymentStatus = round2(Number(i2.total) - Number(i2.discount)) <= credit + 0.005 ? 'paid' : credit > 0 ? 'partially' : 'unpaid';
-      await tx.query(`UPDATE "invoices" SET "paymentStatus" = $2 WHERE "_id" = $1`, [invoiceId, paymentStatus]);
+      await tx.query(
+        `UPDATE "invoices" SET "paymentStatus" = $2 WHERE "_id" = $1 AND "tenant_id" = $3`,
+        [invoiceId, paymentStatus, tenant]
+      );
 
-      const payment = (await tx.query(`SELECT * FROM "payments" WHERE "_id" = $1`, [paymentId])).rows[0];
+      const payment = (await tx.query(
+        `SELECT * FROM "payments" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [paymentId, tenant]
+      )).rows[0];
       return ok(payment, '发票收款成功');
     });
   } catch (err: any) {
@@ -162,9 +194,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
  */
 export async function remove(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
     return await withTransaction(async (tx) => {
-      const p = await tx.query(`SELECT * FROM "payments" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [id]);
+      const p = await tx.query(
+        `SELECT * FROM "payments" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
       const pay = p.rows[0];
       if (!pay) return fail('未找到该收款记录', 404);
 
@@ -173,7 +209,10 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
       const invoiceId = pay.invoice && typeof pay.invoice === 'string' ? pay.invoice : pay.invoice?._id;
 
       if (saleId) {
-        const s = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [saleId]);
+        const s = await tx.query(
+          `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+          [saleId, tenant]
+        );
         const sale = s.rows[0];
         if (!sale) return fail('关联销售单不存在或已删除', 404);
 
@@ -186,16 +225,24 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         await tx.query(
           `UPDATE "sales" SET "paidAmount" = $2, "paymentStatus" = $3,
              "payments" = COALESCE("payments",'[]'::jsonb) - $4::text, "updated" = now()
-           WHERE "_id" = $1`,
-          [saleId, newPaid, paymentStatus, id]
+           WHERE "_id" = $1 AND "tenant_id" = $5`,
+          [saleId, newPaid, paymentStatus, id, tenant]
         );
         // 收款被冲销时回退核销额；负数流水由 recalcSettlement 自动补写（operatorId/note 留痕）
-        await recalcSettlement(tx, saleId, {
-          operatorId: ctx.admin._id,
-          note: `收款冲销回退核销 #${pay.number || ''}`,
-        });
+        await recalcSettlement(
+          tx,
+          saleId,
+          {
+            operatorId: ctx.admin._id,
+            note: `收款冲销回退核销 #${pay.number || ''}`,
+          },
+          tenant
+        );
       } else if (invoiceId) {
-        const i = await tx.query(`SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [invoiceId]);
+        const i = await tx.query(
+          `SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+          [invoiceId, tenant]
+        );
         const inv = i.rows[0];
         if (!inv) return fail('关联发票不存在或已删除', 404);
         const credit = round2(Math.max(0, Number(inv.credit) - amount));
@@ -204,12 +251,15 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         await tx.query(
           `UPDATE "invoices" SET "credit" = $2, "paymentStatus" = $3,
              "payment" = COALESCE("payment",'[]'::jsonb) - $4::text, "updated" = now()
-           WHERE "_id" = $1`,
-          [invoiceId, credit, paymentStatus, id]
+           WHERE "_id" = $1 AND "tenant_id" = $5`,
+          [invoiceId, credit, paymentStatus, id, tenant]
         );
       }
 
-      await tx.query(`UPDATE "payments" SET "removed" = true, "updated" = now() WHERE "_id" = $1`, [id]);
+      await tx.query(
+        `UPDATE "payments" SET "removed" = true, "updated" = now() WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      );
       return ok(null, '收款已冲销，已同步回冲单据金额');
     });
   } catch (err: any) {

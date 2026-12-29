@@ -9,6 +9,7 @@ import { toCents, centsToNumber, mulCents, sumCents } from '@/lib/db/money';
 import { ok, fail, notFound } from '@/lib/http/response';
 import { json, pageParams, qs } from '@/lib/http/req';
 import { hydrateRefs } from '@/lib/db/hydrate';
+import { resolveTenant } from '@/lib/db/tenant';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
 
@@ -35,15 +36,22 @@ function mergeRequested(items: { product: string; quantity: number }[]): Map<str
   return map;
 }
 
-async function resolveProduct(it: Item): Promise<any> {
+async function resolveProduct(it: Item, tenant: string): Promise<any> {
   let p = null;
-  if (it.product) p = await queryOne(`SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [it.product]);
-  if (!p && it.barcode) p = await queryOne(`SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false LIMIT 1`, [it.barcode]);
+  if (it.product) p = await queryOne(
+    `SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [it.product, tenant]
+  );
+  if (!p && it.barcode) p = await queryOne(
+    `SELECT * FROM "products" WHERE "barcode" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [it.barcode, tenant]
+  );
   return p;
 }
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const { client, items, date, note } = body;
 
   if (!client) return fail('请选择客户');
@@ -51,8 +59,8 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   // 客户存在性校验：避免写出指向不存在客户的孤儿单据（破坏对账/应收口径）
   const clientRow = await queryOne(
-    `SELECT "_id" FROM "clients" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
-    [client]
+    `SELECT "_id" FROM "clients" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [client, tenant]
   );
   if (!clientRow) return fail('客户不存在或已删除', 400);
 
@@ -66,7 +74,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     if (!quantity || quantity <= 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '数量无效' }); continue; }
     if (Number.isNaN(price) || price < 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '单价无效' }); continue; }
 
-    const product = await resolveProduct(it);
+    const product = await resolveProduct(it, tenant);
     if (!product) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '未找到产品' }); continue; }
 
     prepared.push({
@@ -88,7 +96,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   // 合并校验库存
   const requested = mergeRequested(prepared.map((p) => ({ product: p.productId, quantity: p.quantity })));
   for (const [productId, need] of requested.entries()) {
-    const product = await queryOne(`SELECT "stock" FROM "products" WHERE "_id" = $1`, [productId]);
+    const product = await queryOne(
+      `SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+      [productId, tenant]
+    );
     if (!product || (Number(product.stock) || 0) < need) {
       return fail(`商品「${prepared.find((p) => p.productId === productId)?.name}」库存不足，当前 ${product ? product.stock || 0 : 0}，需要 ${need}`);
     }
@@ -102,14 +113,17 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   try {
     return await withTransaction(async (tx) => {
-      const last = await tx.query(`SELECT "number" FROM "sales" ORDER BY "number" DESC NULLS LAST LIMIT 1`);
+      const last = await tx.query(
+        `SELECT "number" FROM "sales" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
+        [tenant]
+      );
       const number = await allocateNumber('sale', Number(last.rows[0]?.number) || 0);
 
       for (const p of prepared) {
         const r = await tx.query(
           `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND COALESCE("stock",0) >= $2`,
-          [p.productId, p.quantity]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+          [p.productId, p.quantity, tenant]
         );
         if ((r.rowCount ?? 0) === 0) {
           throw Object.assign(new Error(`商品「${p.name}」库存不足，可能已被其他单据占用`), { status: 400 });
@@ -127,9 +141,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const receivableStatus = autoConfirm ? 'confirmed' : 'pending';
       await tx.query(
         `INSERT INTO "sales"
-         ("_id","removed","number","createdBy","client","date","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,0,'unpaid','[]'::jsonb,$10,$11,$12,'open',0,'confirmed',$13,'pending','pending',now(),now())`,
-        [saleId, number, ctx.admin._id, client, date ? new Date(date) : new Date(), JSON.stringify(itemsJson),
+         ("_id","removed","tenant_id","number","createdBy","client","date","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,0,'unpaid','[]'::jsonb,$11,$12,$13,'open',0,'confirmed',$14,'pending','pending',now(),now())`,
+        [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), JSON.stringify(itemsJson),
          totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
          autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
          note?.trim() || null]
@@ -138,13 +152,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       for (const p of prepared) {
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,'out',$4,'sale',$5,$6,$7,$8,$9,now(),now())`,
-          [genId(), ctx.admin._id, p.productId, p.quantity, saleId, number, p.costPrice, date ? new Date(date) : new Date(), `销售单:${saleId}`]
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,$4,'out',$5,'sale',$6,$7,$8,$9,$10,now(),now())`,
+          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, saleId, number, p.costPrice, date ? new Date(date) : new Date(), `销售单:${saleId}`]
         );
       }
 
-      const created = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [saleId]);
+      const created = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [saleId, tenant]
+      );
       return ok(created.rows[0], `销售单创建成功，合计 ${totalAmount}`);
     });
   } catch (err: any) {
@@ -154,25 +171,33 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
 export async function remove(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
     return await withTransaction(async (tx) => {
-      const sale = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`, [id]);
+      const sale = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
       const row = sale.rows[0];
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
       if (Number(row.paidAmount) > 0) {
         throw Object.assign(new Error(`该销售单已收款 ${row.paidAmount} 元，不能删除。请先冲销收款后再作废。`), { status: 400 });
       }
-      const upd = await tx.query(`UPDATE "sales" SET "removed" = true, "status" = 'cancelled', "updated" = now() WHERE "_id" = $1 AND "removed" = false`, [id]);
+      const upd = await tx.query(
+        `UPDATE "sales" SET "removed" = true, "status" = 'cancelled', "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+        [id, tenant]
+      );
       if ((upd.rowCount ?? 0) === 0) return ok(null, '销售单已删除，无需重复操作');
 
       // 回补库存：sale 与 saleAudit 两种流水都要认。
       // 按 type 反向回补：out（出库）→ 加回；in（回补）→ 减回。
       const flows = await tx.query(
         `SELECT * FROM "inventories"
-         WHERE "removed" = false
+         WHERE "removed" = false AND "tenant_id" = $2
            AND "sourceType" IN ('sale','saleAudit')
            AND "sourceId" = $1`,
-        [id]
+        [id, tenant]
       );
       if (flows.rows.length) {
         for (const f of flows.rows) {
@@ -182,8 +207,8 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
           // 无下限的减法会把库存扣成负数。这里宁可让删单失败，也不做负库存。
           const upd = await tx.query(
             `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-             WHERE "_id" = $1 AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
-            [f.product, delta]
+             WHERE "_id" = $1 AND "tenant_id" = $3 AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
+            [f.product, delta, tenant]
           );
           if ((upd.rowCount ?? 0) === 0) {
             throw Object.assign(
@@ -194,14 +219,18 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         }
         await tx.query(
           `UPDATE "inventories" SET "removed" = true
-           WHERE "sourceType" IN ('sale','saleAudit') AND "sourceId" = $1`,
-          [id]
+           WHERE "sourceType" IN ('sale','saleAudit') AND "sourceId" = $1 AND "tenant_id" = $2`,
+          [id, tenant]
         );
       } else {
         // 无流水兜底：按单据当前明细回补
         for (const it of row.items || []) {
           if (!it.product) continue;
-          await tx.query(`UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now() WHERE "_id" = $1`, [it.product, Number(it.quantity) || 0]);
+          await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+             WHERE "_id" = $1 AND "tenant_id" = $3`,
+            [it.product, Number(it.quantity) || 0, tenant]
+          );
         }
       }
       return ok(null, '销售单已删除，库存已回滚');
@@ -214,11 +243,12 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
 export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const params = qs(ctx.req);
   const from = params.from;
-  const dateWhere = from ? `AND "date" >= $1` : '';
-  const dateVal = from ? [new Date(from)] : [];
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const dateWhere = from ? `AND "date" >= $2` : '';
+  const dateVal = from ? [tenant, new Date(from)] : [tenant];
   const rows = await query(
     `SELECT "totalAmount", "totalCost", "grossProfit", "date", "paymentStatus", "status"
-     FROM "sales" WHERE "removed" = false AND "status" <> 'cancelled' ${dateWhere} ORDER BY "date" DESC`,
+     FROM "sales" WHERE "removed" = false AND "status" <> 'cancelled' AND "tenant_id" = $1 ${dateWhere} ORDER BY "date" DESC`,
     dateVal
   );
   const revenueCents = sumCents(rows.map((r) => toCents(r.totalAmount)));
@@ -233,13 +263,14 @@ export async function receivables(ctx: Ctx): Promise<NextResponse> {
   //   纳入：仍有未收余额(outstanding>0) 或 仍有已收未核销(settleable>0) 的销售单/发票
   //   排除：已作废、已核销且余额为 0 的单据
   //   退货冲减参与应收与核销上限计算（deriveReceivable）
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const [sales, invoices] = await Promise.all([
     query(`SELECT * FROM "sales"
-           WHERE "removed" = false AND "status" <> 'cancelled'
-           ORDER BY "date" DESC`),
+           WHERE "removed" = false AND "status" <> 'cancelled' AND "tenant_id" = $1
+           ORDER BY "date" DESC`, [tenant]),
     query(`SELECT * FROM "invoices"
-           WHERE "removed" = false AND "status" NOT IN ('cancelled','refunded')
-           ORDER BY "date" DESC`),
+           WHERE "removed" = false AND "status" NOT IN ('cancelled','refunded') AND "tenant_id" = $1
+           ORDER BY "date" DESC`, [tenant]),
   ]);
 
   const saleRows = sales
@@ -269,7 +300,7 @@ export async function receivables(ctx: Ctx): Promise<NextResponse> {
   const rows = [...saleRows, ...invoiceRows].sort(
     (a: any, b: any) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
   );
-  await hydrateRefs(rows, { client: { table: 'clients', label: 'name' } });
+  await hydrateRefs(rows, { client: { table: 'clients', label: 'name' } }, tenant);
   return ok(rows);
 }
 
@@ -277,33 +308,42 @@ export async function receivables(ctx: Ctx): Promise<NextResponse> {
 export async function settlements(ctx: Ctx): Promise<NextResponse> {
   const saleId = ctx.id || '';
   if (!saleId) return fail('请指定销售单');
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const rows = await query(
     `SELECT "_id","sale","amount","note","createdBy","date","created"
        FROM "receivablesettlements"
-      WHERE "removed" = false AND "sale" = $1
+      WHERE "removed" = false AND "sale" = $1 AND "tenant_id" = $2
       ORDER BY "created" DESC`,
-    [saleId]
+    [saleId, tenant]
   );
-  await hydrateRefs(rows, { createdBy: { table: 'admins', label: 'name' } });
+  await hydrateRefs(rows, { createdBy: { table: 'admins', label: 'name' } }, tenant);
   return ok(rows);
 }
 
 export async function deliveryList(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const rows = await query(
-    `SELECT * FROM "sales" WHERE "removed" = false AND "status" <> 'cancelled' AND "deliveryStatus" = 'pending' ORDER BY "date" DESC`
+    `SELECT * FROM "sales"
+     WHERE "removed" = false AND "status" <> 'cancelled' AND "deliveryStatus" = 'pending' AND "tenant_id" = $1
+     ORDER BY "date" DESC`,
+    [tenant]
   );
-  await hydrateRefs(rows, { client: { table: 'clients', label: 'name' } });
+  await hydrateRefs(rows, { client: { table: 'clients', label: 'name' } }, tenant);
   return ok(rows);
 }
 
 export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
 
   try {
     return await withTransaction(async (tx) => {
-      const found = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [id]);
+      const found = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+        [id, tenant]
+      );
       if (!found.rows.length) return fail('未找到该销售单', 404);
       const sale = found.rows[0];
       // 行为隔离：非管理员不能审核自己创建的单据（owner 身兼数职，允许自审）
@@ -340,7 +380,10 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
         if (!qty || qty <= 0) return fail(`第 ${i + 1} 行数量无效`);
         if (Number.isNaN(price) || price < 0) return fail(`第 ${i + 1} 行单价无效`);
 
-        const pr = await tx.query(`SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [pid]);
+        const pr = await tx.query(
+          `SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+          [pid, tenant]
+        );
         if (!pr.rows.length) return fail(`第 ${i + 1} 行商品不存在`);
         const prod = pr.rows[0];
 
@@ -375,18 +418,19 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
             // SET 必须带 COALESCE：stock 为 NULL 时 `NULL + $2` 仍是 NULL，
             // 会把整列隐性清零（WHERE 的 COALESCE 判空挡不住 SET 侧）
             `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-             WHERE "_id" = $1 AND "removed" = false AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
-            [pid, delta]
+             WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3
+               AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
+            [pid, delta, tenant]
           );
           if ((stockUpd.rowCount ?? 0) === 0) {
             throw Object.assign(new Error('商品库存不足，审核调整失败，请刷新后重试'), { status: 409 });
           }
           await tx.query(
             `INSERT INTO "inventories"
-             ("_id","removed","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-             VALUES ($1,false,$2,$3,$4,$5,'saleAudit',$6,$7,$8,now(),$9,now(),now())`,
+             ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+             VALUES ($1,false,$2,$3,$4,$5,$6,'saleAudit',$7,$8,$9,now(),$10,now(),now())`,
             [
-              genId(), ctx.admin._id, pid,
+              genId(), tenant, ctx.admin._id, pid,
               delta > 0 ? 'in' : 'out', Math.abs(delta),
               id, sale.number || null, 0,
               `销售单审核调整:${id}`,
@@ -401,18 +445,21 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
 
         await tx.query(
           `UPDATE "sales" SET "items" = $2::jsonb, "totalAmount" = $3, "totalCost" = $4, "grossProfit" = $5, "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false`,
-          [id, JSON.stringify(itemsJson), totalAmount, totalCost, grossProfit]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $6`,
+          [id, JSON.stringify(itemsJson), totalAmount, totalCost, grossProfit, tenant]
         );
       }
 
       await tx.query(
         `UPDATE "sales" SET "priceAuditStatus" = $2, "priceAuditBy" = $3, "priceAuditAt" = now(), "priceAuditNote" = $4, "updated" = now()
-         WHERE "_id" = $1 AND "removed" = false`,
-        [id, status, ctx.admin._id, body.note || null]
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
+        [id, status, ctx.admin._id, body.note || null, tenant]
       );
       // 必须在同一事务连接里读回，否则看不到未提交的修改（会返回旧值）
-      const finalRow = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id]);
+      const finalRow = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      );
       return ok(finalRow.rows[0], status === 'approved' ? '价格审核通过' : '价格审核驳回');
     });
   } catch (err: any) {
@@ -426,9 +473,10 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
  */
 export async function auditDetail(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const sale = await queryOne<any>(
-    `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
-    [id]
+    `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [id, tenant]
   );
   if (!sale) return notFound('未找到该销售单');
 
@@ -448,9 +496,11 @@ export async function auditDetail(ctx: Ctx): Promise<NextResponse> {
   const priceMap = new Map<string, any>();
   if (ids.length) {
     const ph = ids.map((_, i) => `$${i + 1}`).join(', ');
+    const tenantParam = ids.length + 1;
     const prods = await query(
-      `SELECT "_id", "name", "barcode", "retailPrice", "unitPrice", "costPrice", "stock" FROM "products" WHERE "_id" IN (${ph})`,
-      ids
+      `SELECT "_id", "name", "barcode", "retailPrice", "unitPrice", "costPrice", "stock"
+       FROM "products" WHERE "_id" IN (${ph}) AND "tenant_id" = $${tenantParam}`,
+      [...ids, tenant]
     );
     (prods as any[]).forEach((p) => priceMap.set(String(p._id), p));
   }
@@ -478,7 +528,7 @@ export async function auditDetail(ctx: Ctx): Promise<NextResponse> {
     };
   });
 
-  await hydrateRefs([sale], { client: { table: 'clients', label: 'name' } });
+  await hydrateRefs([sale], { client: { table: 'clients', label: 'name' } }, tenant);
   return ok({ ...sale, auditItems });
 }
 
@@ -491,9 +541,10 @@ export async function auditDetail(ctx: Ctx): Promise<NextResponse> {
  */
 export async function deliveryDetail(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const sale = await queryOne<any>(
-    `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1`,
-    [id]
+    `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [id, tenant]
   );
   if (!sale) return notFound('未找到该销售单');
 
@@ -509,9 +560,11 @@ export async function deliveryDetail(ctx: Ctx): Promise<NextResponse> {
   const stockMap = new Map<string, any>();
   if (ids.length) {
     const ph = ids.map((_, i) => `$${i + 1}`).join(', ');
+    const tenantParam = ids.length + 1;
     const prods = await query(
-      `SELECT "_id", "name", "barcode", "stock", "retailPrice", "costPrice", "unit" FROM "products" WHERE "_id" IN (${ph})`,
-      ids
+      `SELECT "_id", "name", "barcode", "stock", "retailPrice", "costPrice", "unit"
+       FROM "products" WHERE "_id" IN (${ph}) AND "tenant_id" = $${tenantParam}`,
+      [...ids, tenant]
     );
     (prods as any[]).forEach((p) => stockMap.set(String(p._id), p));
   }
@@ -535,18 +588,19 @@ export async function deliveryDetail(ctx: Ctx): Promise<NextResponse> {
     };
   });
 
-  await hydrateRefs([sale], { client: { table: 'clients', label: 'name' } });
+  await hydrateRefs([sale], { client: { table: 'clients', label: 'name' } }, tenant);
   return ok({ ...sale, detailItems });
 }
 
 export async function delivery(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
     return await withTransaction(async (tx) => {
       // 行锁 + 事务：出库确认要与作废/退货互斥，历史实现是裸 UPDATE，无存在性与状态校验
       const r = await tx.query(
-        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
-        [id]
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
       );
       const row = r.rows[0];
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
@@ -554,10 +608,13 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
       if (row.deliveryStatus === 'confirmed') return ok(row, '该单已出库，无需重复操作');
       await tx.query(
         `UPDATE "sales" SET "deliveryStatus" = 'confirmed', "deliveryBy" = $2, "deliveryAt" = now(), "updated" = now()
-         WHERE "_id" = $1 AND "removed" = false`,
-        [id, ctx.admin._id]
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+        [id, ctx.admin._id, tenant]
       );
-      const updated = (await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id])).rows[0];
+      const updated = (await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      )).rows[0];
       return ok(updated, '出库确认成功');
     });
   } catch (err: any) {
@@ -579,6 +636,7 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
 export async function receivable(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   // action 优先级：URL 子路径（/settle /receipt）> body.sub > body.action > 默认 confirm
   const action = (ctx.subPath || body.sub || body.action || 'confirm') as string;
 
@@ -589,8 +647,8 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
     try {
       return await withTransaction(async (tx) => {
         const r = await tx.query(
-          `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
-          [id]
+          `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+          [id, tenant]
         );
         const row = r.rows[0];
         if (!row) return notFound('未找到该销售单');
@@ -613,8 +671,8 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
              "settledAt" = now(),
              "settledNote" = $5,
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "settledAmount" = $6::numeric`,
-          [id, newSettled, settlementStatus, ctx.admin._id, body.note || null, d.settledAmount]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $7 AND "settledAmount" = $6::numeric`,
+          [id, newSettled, settlementStatus, ctx.admin._id, body.note || null, d.settledAmount, tenant]
         );
         if ((upd.rowCount ?? 0) === 0) {
           return fail('核销失败：单据已被其他操作修改，请刷新后重试', 409);
@@ -622,12 +680,15 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
 
         await tx.query(
           `INSERT INTO "receivablesettlements"
-           ("_id","removed","createdBy","sale","amount","note","date","updated","created")
-           VALUES ($1,false,$2,$3,$4,$5,now(),now(),now())`,
-          [genId(), ctx.admin._id, id, amount, body.note || null]
+           ("_id","removed","tenant_id","createdBy","sale","amount","note","date","updated","created")
+           VALUES ($1,false,$2,$3,$4,$5,$6,now(),now(),now())`,
+          [genId(), tenant, ctx.admin._id, id, amount, body.note || null]
         );
 
-        const updated = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id]);
+        const updated = await tx.query(
+          `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [id, tenant]
+        );
         return ok(
           updated.rows[0],
           settlementStatus === 'settled'
@@ -647,8 +708,9 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
       return await withTransaction(async (tx) => {
         // 历史实现是裸 UPDATE：单据不存在也返回成功，且与作废/审核并发时会互相覆盖
         const r = await tx.query(
-          `SELECT "receiptStatus" FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
-          [id]
+          `SELECT "receiptStatus" FROM "sales"
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+          [id, tenant]
         );
         const row0 = r.rows[0];
         if (!row0) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
@@ -662,10 +724,13 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
              "receiptConfirmedAt" = now(),
              "receiptNote" = $4,
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false`,
-          [id, status, ctx.admin._id, body.note || null]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
+          [id, status, ctx.admin._id, body.note || null, tenant]
         );
-        const row = (await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id])).rows[0];
+        const row = (await tx.query(
+          `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+          [id, tenant]
+        )).rows[0];
         return ok(row, status === 'confirmed' ? '回单已确认' : '回单已驳回');
       });
     } catch (err: any) {
@@ -678,8 +743,9 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
   try {
     return await withTransaction(async (tx) => {
       const r = await tx.query(
-        `SELECT "receivableStatus", "createdBy" FROM "sales" WHERE "_id" = $1 AND "removed" = false LIMIT 1 FOR UPDATE`,
-        [id]
+        `SELECT "receivableStatus", "createdBy" FROM "sales"
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
       );
       const row = r.rows[0];
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
@@ -701,10 +767,13 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
            "receivableConfirmedAt" = now(),
            "receivableNote" = $4,
            "updated" = now()
-         WHERE "_id" = $1 AND "removed" = false`,
-        [id, wantStatus, ctx.admin._id, body.note || null]
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
+        [id, wantStatus, ctx.admin._id, body.note || null, tenant]
       );
-      const updated = await tx.query(`SELECT * FROM "sales" WHERE "_id" = $1`, [id]);
+      const updated = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      );
       return ok(updated.rows[0], wantStatus === 'confirmed' ? '应收已确认' : '应收已驳回');
     });
   } catch (err: any) {
