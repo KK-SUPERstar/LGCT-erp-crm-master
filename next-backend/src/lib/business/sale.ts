@@ -13,6 +13,7 @@ import { resolveTenant } from '@/lib/db/tenant';
 import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { availableQty } from './inventory';
 import { consumeInTx, releaseSaleReservationsInTx } from './reservation';
+import { checkSod } from '@/lib/security/sod';
 import { consumeBatchInTx } from './inventory';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -534,10 +535,8 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
       );
       if (!found.rows.length) return fail('未找到该销售单', 404);
       const sale = found.rows[0];
-      // 行为隔离：非管理员不能审核自己创建的单据（owner 身兼数职，允许自审）
-      if (ctx.admin.role !== 'owner' && sale.createdBy && String(sale.createdBy) === String(ctx.admin._id)) {
-        return fail('不能审核自己创建的销售单，请由其他财务人员处理', 403);
-      }
+      // 职责分离（CAP-GAP-026 security.check_sod）：申请人与审批人冲突统一走 SoD 注册表强制
+      checkSod(ctx.admin, 'sale.priceAudit', sale.createdBy);
       const oldItems: any[] = sale.items || [];
 
       // 审核通过且带调整后的明细：重算金额/成本/毛利，并同步库存
@@ -997,10 +996,8 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
       if (cur === 'confirmed' || cur === 'rejected') {
         throw Object.assign(new Error(`该单应收当前状态为「${cur}」，不能再${wantStatus === 'confirmed' ? '确认' : '驳回'}`), { status: 400 });
       }
-      // 自审隔离：与审批中心 decide 同口径（owner 例外）
-      if (ctx.admin.role !== 'owner' && row.createdBy && String(row.createdBy) === String(ctx.admin._id)) {
-        throw Object.assign(new Error('不能确认自己创建的销售单应收，请由其他审核人处理'), { status: 403 });
-      }
+      // 职责分离（CAP-GAP-026 security.check_sod）：应收确认与价格审核同口径，SoD 注册表统一强制
+      checkSod(ctx.admin, 'sale.receivable', row.createdBy);
       await tx.query(
         `UPDATE "sales" SET
            "receivableStatus" = $2,

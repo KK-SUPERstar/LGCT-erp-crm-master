@@ -15,6 +15,7 @@ import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { ok, fail, notFound } from '@/lib/http/response';
 import { json, pageParams, qs } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
+import { checkSod } from '@/lib/security/sod';
 
 interface Item {
   product?: string;
@@ -217,10 +218,8 @@ export async function audit(ctx: Ctx): Promise<NextResponse> {
       if (row0.status === 'received') throw Object.assign(new Error('已收货的采购单不能再审核'), { status: 400 });
       if (row0.status === 'cancelled') throw Object.assign(new Error('已作废的采购单不能再审核'), { status: 400 });
       if (row0.auditStatus === status) return ok(row0, '该采购单已是此审核状态，无需重复操作');
-      // 与销售价格审核同口径：非 owner 不能审核自己创建的单据
-      if (ctx.admin.role !== 'owner' && row0.createdBy && String(row0.createdBy) === String(ctx.admin._id)) {
-        throw Object.assign(new Error('不能审核自己创建的采购单，请由其他审核人处理'), { status: 403 });
-      }
+      // 与销售价格审核同口径：非 owner 不能审核自己创建的单据（SoD 注册表统一强制，CAP-GAP-026）
+      checkSod(ctx.admin, 'purchase.audit', row0.createdBy);
       await tx.query(
         `UPDATE "purchases" SET "auditStatus" = $2::varchar, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4,
            "status" = CASE WHEN $2::text = 'rejected' THEN 'cancelled' ELSE "status" END,

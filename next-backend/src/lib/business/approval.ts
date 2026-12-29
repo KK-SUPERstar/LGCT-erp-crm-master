@@ -15,6 +15,7 @@ import { applyApprovedPrice } from './supplierprice';
 import { rollbackInTx } from './salesreturn';
 import { recalcSettlement } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
+import { checkSod, sodPolicy } from '@/lib/security/sod';
 
 type Kind =
   | 'salePrice'
@@ -194,6 +195,7 @@ export async function list(ctx: Ctx): Promise<NextResponse> {
   return ok(items, 'ok', {
     pagination: { count: items.length, page: 1, size: 200 },
     summary: { pending: counts.reduce((a, b) => a + b, 0), tab },
+    securityPolicy: sodPolicy(),
   });
 }
 
@@ -294,10 +296,8 @@ export async function decide(ctx: Ctx): Promise<NextResponse> {
           { status: 400 }
         );
       }
-      // 自审隔离：与 sale/priceAudit、purchase/audit 保持一致（owner 例外）
-      if (ctx.admin.role !== 'owner' && row.createdBy && String(row.createdBy) === String(ctx.admin._id)) {
-        throw Object.assign(new Error('不能审批自己创建的单据，请由其他审核人处理'), { status: 403 });
-      }
+      // 职责分离（CAP-GAP-026 security.check_sod）：审批中心统一走 SoD 注册表强制（owner 例外）
+      checkSod(ctx.admin, `approval.${kind}`, row.createdBy);
 
       // 写审核状态
       await tx.query(target.sql, [body.id, status, ctx.admin._id, String(body?.note || '').trim() || null, tenant]);
