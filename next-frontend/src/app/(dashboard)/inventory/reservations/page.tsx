@@ -89,7 +89,7 @@ export default function ReservationPage() {
   const release = async (id: string, name: string) => {
     if (!window.confirm(`确定释放预留「${name}」？释放后数量回到可用库存。`)) return;
     try {
-      await http.post(`reservation/cancel/${id}`, {});
+      await http.post(`reservation/release/${id}`, {});
       toast.success('预留已释放');
       load();
     } catch (e: any) {

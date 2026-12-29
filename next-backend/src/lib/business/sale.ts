@@ -12,7 +12,7 @@ import { hydrateRefs } from '@/lib/db/hydrate';
 import { resolveTenant } from '@/lib/db/tenant';
 import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { availableQty } from './inventory';
-import { consumeInTx } from './reservation';
+import { consumeInTx, releaseSaleReservationsInTx } from './reservation';
 import { consumeBatchInTx } from './inventory';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -285,6 +285,9 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         [id, tenant]
       );
       if ((upd.rowCount ?? 0) === 0) return ok(null, '销售单已删除，无需重复操作');
+
+      // 释放该销售单的活跃预留（CAP-GAP-008 allocation.release_reservation）：作废/删除路径幂等释放
+      const releasedReservations = await releaseSaleReservationsInTx(tx, tenant, id, '销售单作废，关联预留释放', ctx.admin._id);
 
       // 回补库存：sale 与 saleAudit 两种流水都要认。
       // 按 type 反向回补：out（出库）→ 加回；in（回补）→ 减回。

@@ -58,6 +58,34 @@ async function releaseWithAudit(tx: any, tenant: string, reservationId: string, 
   );
 }
 
+/** 事务内释放单条预留（已释放幂等跳过）。 */
+export async function releaseInTx(tx: any, tenant: string, reservationId: string, type: 'expired' | 'cancelled', reason: string, releasedBy: string | null): Promise<boolean> {
+  const r = await tx.query(
+    `SELECT "_id" FROM "reservations" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+    [reservationId, tenant]
+  );
+  if ((r.rowCount ?? 0) === 0) return false; // 已释放/不存在：幂等
+  await tx.query(
+    `UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`,
+    [reservationId]
+  );
+  await releaseWithAudit(tx, tenant, reservationId, type, reason, releasedBy);
+  return true;
+}
+
+/** 事务内释放某销售单的全部活跃预留（CAP-GAP-008 allocation.release_reservation）：取消/作废路径调用，幂等。 */
+export async function releaseSaleReservationsInTx(tx: any, tenant: string, saleId: string, reason: string, releasedBy: string | null): Promise<number> {
+  const rows = await tx.query(
+    `SELECT "_id" FROM "reservations"
+     WHERE "removed" = false AND "tenant_id" = $1 AND "sourceType" = 'sale' AND "sourceId" = $2`,
+    [tenant, saleId]
+  );
+  for (const r of rows.rows) {
+    await releaseInTx(tx, tenant, r._id, 'cancelled', reason, releasedBy);
+  }
+  return rows.rows.length;
+}
+
 /** 释放过期软预留（幂等；列表/创建前调用），并逐条写审计。 */
 export async function expireSoft(tx: any, tenant: string): Promise<number> {
   const rows = await tx.query(
@@ -143,6 +171,24 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
       );
       await releaseWithAudit(tx, tenant, id, 'cancelled', String(body.reason || '手动释放'), ctx.admin._id);
       return ok(null, `预留已释放（商品 ${row.product}，数量 ${row.quantity}）`);
+    });
+  } catch (err: any) {
+    return fail(err.message || '释放失败', err.status || 500);
+  }
+}
+
+/** 幂等释放预留（CAP-GAP-008 allocation.release_reservation）：reservation/release/:id。
+ *  未找到或已释放 → 200 提示已释放（幂等，不重复写审计）；活跃 → 释放并写审计。 */
+export async function release(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    return await withTransaction(async (tx) => {
+      const released = await releaseInTx(tx, tenant, id, 'cancelled', String(body.reason || '手动释放'), ctx.admin._id);
+      return ok(null, released
+        ? '预留已释放'
+        : '该预留已释放或不存在，无需重复操作');
     });
   } catch (err: any) {
     return fail(err.message || '释放失败', err.status || 500);
