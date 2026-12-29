@@ -102,6 +102,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     create: inventory.create,
     bulkCreate: inventory.bulkCreate,
     availability: inventory.availability,
+    atp: inventory.atp,
     fefo: inventory.fefo,
     fifo: inventory.fifo,
   },

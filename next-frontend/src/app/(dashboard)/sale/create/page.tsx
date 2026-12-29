@@ -123,6 +123,7 @@ export default function SaleCreatePage() {
   const [rows, setRows] = useState<Row[]>([{ key: 1, quantity: 1, price: 0 }]);
   const [warehouse, setWarehouse] = useState('default');
   const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [reserveStock, setReserveStock] = useState(false);
   const [saving, setSaving] = useState(false);
   const operator = useAuthStore((s) => s.current?.name) || '当前账号';
 
@@ -247,7 +248,7 @@ export default function SaleCreatePage() {
     setSaving(true);
     try {
       await post('sale/create', {
-        client, items, note, warehouse,
+        client, items, note, warehouse, reserveStock: reserveStock || undefined,
         date: date ? new Date(date).toISOString() : new Date().toISOString(),
       });
       toast.success('销售单创建成功，提交财务审核');
@@ -306,6 +307,18 @@ export default function SaleCreatePage() {
                     <option key={w._id} value={w._id}>{w.name}{w.isDefault ? '（默认仓）' : ''}</option>
                   ))}
                 </select>
+              </div>
+              <div className="flex items-center gap-2 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  id="reserve-stock"
+                  checked={reserveStock}
+                  onChange={(e) => setReserveStock(e.target.checked)}
+                  className="h-4 w-4 rounded border-line accent-ink"
+                />
+                <Label htmlFor="reserve-stock" className="text-cn-sm text-ink-2">
+                  库存预留（ATP）：建单仅承诺预留、不扣库存，出库确认时扣减
+                </Label>
               </div>
               <div className="space-y-2 sm:col-span-2">
                 <Label className="text-cn-sm text-ink-2">客户联系人</Label>

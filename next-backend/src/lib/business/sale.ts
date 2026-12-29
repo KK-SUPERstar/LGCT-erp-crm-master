@@ -98,12 +98,26 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   }
 
   // 合并校验库存（仓维度：默认仓沿用 products.stock 旧口径；其他仓按流水聚合）
+  // 预留模式（CAP-GAP-021 sales.allocate_stock）统一按 ATP 口径（聚合可用−活跃预留）校验承诺
   const saleWh = String(body.warehouse || 'default').trim() || 'default';
   const requested = mergeRequested(prepared.map((p) => ({ product: p.productId, quantity: p.quantity })));
+  const txLike = { query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any;
   for (const [productId, need] of requested.entries()) {
-    const available = saleWh === 'default'
-      ? Number((await queryOne(`SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`, [productId, tenant]))?.stock) || 0
-      : await availableQty({ query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any, tenant, productId, saleWh);
+    let available: number;
+    if (body.reserveStock) {
+      // ATP 口径（CAP-GAP-021）：聚合可用 − 活跃预留（硬+软），承诺不得超 ATP
+      available = await availableQty(txLike, tenant, productId, saleWh);
+      const resRows = await txLike.query(
+        `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved FROM "reservations"
+         WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+        [tenant, productId, saleWh]
+      );
+      available = round4(available - (Number(resRows.rows[0]?.reserved) || 0));
+    } else if (saleWh === 'default') {
+      available = Number((await queryOne(`SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`, [productId, tenant]))?.stock) || 0;
+    } else {
+      available = await availableQty(txLike, tenant, productId, saleWh);
+    }
     if (available < need) {
       return fail(`商品「${prepared.find((p) => p.productId === productId)?.name}」库存不足，仓「${saleWh}」当前可用 ${available}，需要 ${need}`);
     }
@@ -146,23 +160,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         await consumeInTx(tx, tenant, String(rv.product || ''), String(rv.warehouse || saleWh), Number(rv.quantity) || 0);
       }
 
-      // FIFO 批次扣减（CAP-GAP-005 allocation.pick_fifo）：出库按入库日期扣减批次成本
+      // FIFO 批次扣减（CAP-GAP-005 allocation.pick_fifo）：出库按入库日期扣减批次成本（预留模式延到出库确认）
       for (const p of prepared) {
-        if (body.fifoPick) {
+        if (body.fifoPick && !body.reserveStock) {
           await consumeBatchInTx(tx, tenant, p.productId, saleWh, Number(p.quantity) || 0);
-        }
-      }
-
-      for (const p of prepared) {
-        if (saleWh === 'default') {
-          const r = await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-             WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-            [p.productId, p.quantity, tenant]
-          );
-          if ((r.rowCount ?? 0) === 0) {
-            throw Object.assign(new Error(`商品「${p.name}」库存不足，可能已被其他单据占用`), { status: 400 });
-          }
         }
       }
 
@@ -186,7 +187,34 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
          note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
       );
 
+      if (body.reserveStock) {
+        // 库存预留模式（CAP-GAP-021 sales.allocate_stock）：建单只承诺（硬预留），不扣库存；
+        // 库存扣减与出库流水延到出库确认（delivery）执行
+        for (const p of prepared) {
+          await tx.query(
+            `INSERT INTO "reservations"
+               ("_id","removed","tenant_id","product","warehouse","quantity","type","expiresAt","sourceType","sourceId","note","createdBy","updated","created")
+               VALUES ($1,false,$2,$3,$4,$5,'hard',NULL,'sale',$6,$7,$8,now(),now())`,
+            [genId(), tenant, p.productId, saleWh, p.quantity, saleId, `销售建单预留（ATP）：${number}`, ctx.admin._id]
+          );
+        }
+      } else {
+        for (const p of prepared) {
+          if (saleWh === 'default') {
+            const r = await tx.query(
+              `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+               WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+              [p.productId, p.quantity, tenant]
+            );
+            if ((r.rowCount ?? 0) === 0) {
+              throw Object.assign(new Error(`商品「${p.name}」库存不足，可能已被其他单据占用`), { status: 400 });
+            }
+          }
+        }
+      }
+
       for (const p of prepared) {
+        if (body.reserveStock) continue; // 预留模式：出库流水在出库确认时写
         await tx.query(
           `INSERT INTO "inventories"
            ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
@@ -646,6 +674,33 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
       if (row.status === 'cancelled') throw Object.assign(new Error('已作废的销售单不能出库'), { status: 400 });
       if (row.deliveryStatus === 'confirmed') return ok(row, '该单已出库，无需重复操作');
+      // 预留模式出库（CAP-GAP-021 sales.allocate_stock）：建单只承诺（硬预留），出库确认时消耗预留 + 扣库存 + 写流水
+      const reservedRows = await tx.query(
+        `SELECT "product","warehouse","quantity" FROM "reservations"
+         WHERE "removed" = false AND "tenant_id" = $1 AND "sourceType" = 'sale' AND "sourceId" = $2`,
+        [tenant, id]
+      );
+      if (reservedRows.rows.length > 0) {
+        for (const rv of reservedRows.rows) {
+          await consumeInTx(tx, tenant, String(rv.product), String(rv.warehouse), Number(rv.quantity) || 0);
+        }
+        for (const it of row.items || []) {
+          const r = await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+             WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+            [it.product, Number(it.quantity) || 0, tenant]
+          );
+          if ((r.rowCount ?? 0) === 0) {
+            throw Object.assign(new Error(`商品「${it.name || it.product}」库存不足，无法出库`), { status: 400 });
+          }
+          await tx.query(
+            `INSERT INTO "inventories"
+             ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+             VALUES ($1,false,$2,$3,$4,'out',$5,$6,'sale',$7,$8,$9,$10,$11,now(),now())`,
+            [genId(), tenant, ctx.admin._id, it.product, Number(it.quantity) || 0, String(it.warehouse || 'default'), id, row.number || '', Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `销售出库：${row.number || id}`]
+          );
+        }
+      }
       await tx.query(
         `UPDATE "sales" SET "deliveryStatus" = 'confirmed', "deliveryBy" = $2, "deliveryAt" = now(), "updated" = now()
          WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,

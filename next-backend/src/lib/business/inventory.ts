@@ -239,6 +239,38 @@ export async function availability(ctx: Ctx): Promise<NextResponse> {
   return ok(rows || [], '可用库存查询成功');
 }
 
+/** 可用量承诺 ATP（CAP-GAP-021 sales.allocate_stock）：按商品/仓的可用量查询与预留承诺。
+ *  ATP = 按仓聚合可用（入库−出库，排除 QC 待检/拒收）− 活跃预留（硬+软）。 */
+export async function atp(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const product = String(ctx.req.nextUrl.searchParams.get('product') || '');
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const requested = round4(Number(ctx.req.nextUrl.searchParams.get('quantity') || 0));
+  if (!product) return fail('请选择商品', 400);
+
+  const r = await query(
+    `SELECT COALESCE(SUM(CASE WHEN i."type" = 'in' THEN i.quantity ELSE -i.quantity END),0)::numeric(18,4) AS available
+     FROM "inventories" i
+     WHERE i."removed" = false AND i."tenant_id" = $1 AND i."product" = $2 AND i."warehouse" = $3
+       AND (i."qcStatus" IS NULL OR i."qcStatus" = 'passed')`,
+    [tenant, product, warehouse]
+  );
+  const available = Number(r[0]?.available) || 0;
+  const reservedRows = await query(
+    `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved
+     FROM "reservations"
+     WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+    [tenant, product, warehouse]
+  );
+  const reserved = Number(reservedRows[0]?.reserved) || 0;
+  const atp = round4(available - reserved);
+  return ok({
+    product, warehouse, available: round4(available), reserved: round4(reserved),
+    atp, requested: round4(requested),
+    sufficient: requested > 0 ? atp >= requested - 0.0001 : true,
+  }, 'ATP 可用量承诺查询成功');
+}
+
 /** FEFO 拣货计划（CAP-GAP-004 allocation.pick_fefo）：按效期优先选批，禁止过期批次出库。 */
 export async function fefo(ctx: Ctx): Promise<NextResponse> {
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
