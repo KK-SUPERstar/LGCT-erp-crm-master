@@ -1,0 +1,190 @@
+/**
+ * 库存预留/分配（CAP-GAP-001 allocation.allocate）。
+ *
+ * - 预留表 reservations：硬预留（hard，无 TTL）与软预留（soft，TTL 到期自动释放）。
+ * - 可用量 = 按仓聚合可用 − 活跃预留（硬+软都占用可用量）。
+ * - 出库消耗预留（consume，FIFO 扣减）；取消释放（cancel）；列表读取时自动释放过期软预留。
+ */
+import { NextResponse } from 'next/server';
+import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
+import { resolveTenant } from '@/lib/db/tenant';
+import { genId, round4 } from '@/lib/db/num';
+import { ok, fail } from '@/lib/http/response';
+import { json } from '@/lib/http/req';
+import type { Ctx } from '@/lib/http/crudHandler';
+
+const DEFAULT_WH = 'default';
+
+/** 按 (商品,仓) 聚合可用（入库加/出库减）。 */
+async function aggregatedAvailable(tx: any, tenant: string, product: string, warehouse: string): Promise<number> {
+  const r = await tx.query(
+    `SELECT COALESCE(SUM(CASE WHEN "type" = 'in' THEN quantity ELSE -quantity END),0)::numeric(18,4) AS available
+     FROM "inventories" WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+    [tenant, product, warehouse]
+  );
+  return Number(r.rows[0]?.available) || 0;
+}
+
+/** 活跃预留合计（未软删、未过期软预留）。 */
+async function activeReserved(tx: any, tenant: string, product: string, warehouse: string): Promise<number> {
+  const r = await tx.query(
+    `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS q
+     FROM "reservations"
+     WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3
+       AND ("type" = 'hard' OR "expiresAt" IS NULL OR "expiresAt" > now())`,
+    [tenant, product, warehouse]
+  );
+  return Number(r.rows[0]?.q) || 0;
+}
+
+/** 未被预留占用的可用量。 */
+async function availableForReserve(tx: any, tenant: string, product: string, warehouse: string): Promise<number> {
+  return (await aggregatedAvailable(tx, tenant, product, warehouse)) - (await activeReserved(tx, tenant, product, warehouse));
+}
+
+/** 释放过期软预留（幂等；列表/创建前调用）。 */
+export async function expireSoft(tx: any, tenant: string): Promise<number> {
+  const r = await tx.query(
+    `UPDATE "reservations" SET "removed" = true, "updated" = now()
+     WHERE "removed" = false AND "tenant_id" = $1 AND "type" = 'soft'
+       AND "expiresAt" IS NOT NULL AND "expiresAt" <= now()`,
+    [tenant]
+  );
+  return r.rowCount ?? 0;
+}
+
+export async function create(ctx: Ctx): Promise<NextResponse> {
+  const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const product = String(body.product || '');
+  const warehouse = String(body.warehouse || DEFAULT_WH).trim() || DEFAULT_WH;
+  const quantity = round4(Number(body.quantity));
+  const type = body.type === 'hard' ? 'hard' : 'soft';
+  const ttlMinutes = Math.max(0, Math.floor(Number(body.ttlMinutes ?? 30)));
+  const batch = String(body.batch || '').trim() || null;
+
+  if (!product) return fail('请选择商品', 400);
+  if (!quantity || quantity <= 0) return fail('预留数量必须大于 0', 400);
+
+  try {
+    return await withTransaction(async (tx) => {
+      await expireSoft(tx, tenant);
+      const prod = await tx.query(
+        `SELECT 1 FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
+        [product, tenant]
+      );
+      if (!prod.rows.length) throw Object.assign(new Error('未找到该商品'), { status: 404 });
+      if (warehouse !== DEFAULT_WH) {
+        const wh = await tx.query(
+          `SELECT 1 FROM "warehouses" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false LIMIT 1`,
+          [warehouse, tenant]
+        );
+        if (!wh.rows.length) throw Object.assign(new Error(`仓库不存在：${warehouse}`), { status: 404 });
+      }
+      const available = await availableForReserve(tx, tenant, product, warehouse);
+      if (available < quantity) {
+        throw Object.assign(new Error(`可用库存不足，仓「${warehouse}」可预留 ${available}，需要 ${quantity}`), { status: 400 });
+      }
+      const expiresAt = type === 'soft' ? new Date(Date.now() + ttlMinutes * 60_000) : null;
+      const id = genId();
+      await execute(
+        `INSERT INTO "reservations"
+         ("_id","removed","tenant_id","product","warehouse","quantity","type","batch","expiresAt","sourceType","sourceId","note","createdBy","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),now())`,
+        [id, tenant, product, warehouse, quantity, type, batch, expiresAt, body.sourceType || null, body.sourceId || null, body.note || null, ctx.admin._id]
+      );
+      const row = await queryOne(`SELECT * FROM "reservations" WHERE "_id" = $1`, [id]);
+      return ok(row, type === 'soft' ? `软预留创建成功，${ttlMinutes} 分钟后自动释放` : '硬预留创建成功');
+    });
+  } catch (err: any) {
+    return fail(err.message || '预留创建失败', err.status || 500);
+  }
+}
+
+/** 取消释放预留。 */
+export async function cancel(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    return await withTransaction(async (tx) => {
+      const r = await tx.query(
+        `SELECT * FROM "reservations" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
+      const row = r.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该预留或已释放'), { status: 404 });
+      await tx.query(
+        `UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`,
+        [id]
+      );
+      return ok(null, `预留已释放（商品 ${row.product}，数量 ${row.quantity}）`);
+    });
+  } catch (err: any) {
+    return fail(err.message || '释放失败', err.status || 500);
+  }
+}
+
+/** 活跃预留列表（读取时自动释放过期软预留）。 */
+export async function list(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    const rows = await withTransaction(async (tx) => {
+      await expireSoft(tx, tenant);
+      return tx.query(
+        `SELECT r.*, p."name" AS "productName", w."name" AS "warehouseName"
+         FROM "reservations" r
+         LEFT JOIN "products" p ON p."_id" = r."product" AND p."tenant_id" = r."tenant_id"
+         LEFT JOIN "warehouses" w ON w."_id" = r."warehouse" AND w."tenant_id" = r."tenant_id"
+         WHERE r."removed" = false AND r."tenant_id" = $1
+           AND (r."type" = 'hard' OR r."expiresAt" IS NULL OR r."expiresAt" > now())
+         ORDER BY r."created" DESC`,
+        [tenant]
+      );
+    });
+    return ok(rows.rows, '预留列表获取成功');
+  } catch (err: any) {
+    return fail(err.message || '预留列表获取失败', err.status || 500);
+  }
+}
+
+/**
+ * 出库消耗预留（FIFO 按 created 扣减；quantity 不足时抛错）。
+ * 供销售出库等接入：出库前先消耗对应预留，预留扣完自动释放。
+ * 注意：tx 需为事务句柄；调用方负责整体事务。
+ */
+export async function consumeInTx(tx: any, tenant: string, product: string, warehouse: string, quantity: number): Promise<{ consumed: number; released: number }> {
+  if (quantity <= 0) return { consumed: 0, released: 0 };
+  const rows = await tx.query(
+    `SELECT * FROM "reservations"
+     WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3
+       AND ("type" = 'hard' OR "expiresAt" IS NULL OR "expiresAt" > now())
+     ORDER BY "created" ASC`,
+    [tenant, product, warehouse]
+  );
+  let remaining = round4(quantity);
+  let consumed = 0;
+  let released = 0;
+  for (const r of rows.rows) {
+    if (remaining <= 0) break;
+    const qty = Number(r.quantity) || 0;
+    if (qty <= 0) {
+      await tx.query(`UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`, [r._id]);
+      released++;
+      continue;
+    }
+    if (qty <= remaining) {
+      await tx.query(`UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`, [r._id]);
+      remaining = round4(remaining - qty);
+      consumed++;
+      released++;
+    } else {
+      await tx.query(`UPDATE "reservations" SET "quantity" = "quantity" - $2, "updated" = now() WHERE "_id" = $1`, [r._id, remaining]);
+      consumed++;
+      remaining = 0;
+    }
+  }
+  if (round4(remaining) > 0) {
+    throw Object.assign(new Error(`预留不足，无法消耗：还差 ${remaining}`), { status: 400 });
+  }
+  return { consumed, released };
+}

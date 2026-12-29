@@ -117,6 +117,16 @@ export const ENTITIES: Record<string, EntityMeta> = {
     searchable: ['name', 'code'],
     module: 'inventory',
   },
+  reservation: {
+    table: 'reservations',
+    writable: ['product', 'warehouse', 'quantity', 'type', 'batch', 'note', 'sourceType', 'sourceId', 'ttlMinutes'],
+    sortable: ['created'],
+    searchable: ['batch', 'note'],
+    module: 'inventory',
+    refs: {
+      product: { table: 'products', label: 'name' },
+    },
+  },
   invoice: {
     table: 'invoices',
     writable: ['number', 'year', 'client', 'date', 'expiredDate', 'items', 'taxRate', 'subTotal', 'taxTotal', 'total', 'currency', 'discount', 'notes', 'status', 'createdBy'],

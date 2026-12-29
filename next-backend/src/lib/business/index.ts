@@ -22,6 +22,7 @@ import * as invoice from './invoice';
 import * as approval from './approval';
 import * as client from './client';
 import * as supplier from './supplier';
+import * as reservation from './reservation';
 
 type Handler = (ctx: Ctx) => Promise<NextResponse>;
 
@@ -97,6 +98,11 @@ const MAP: Record<string, Record<string, Handler>> = {
     create: inventory.create,
     bulkCreate: inventory.bulkCreate,
     availability: inventory.availability,
+  },
+  reservation: {
+    create: reservation.create,
+    cancel: reservation.cancel,
+    list: reservation.list,
   },
   finance: {
     analytics: finance.analytics,

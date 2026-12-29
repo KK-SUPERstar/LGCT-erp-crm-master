@@ -12,6 +12,7 @@ import { hydrateRefs } from '@/lib/db/hydrate';
 import { resolveTenant } from '@/lib/db/tenant';
 import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { availableQty } from './inventory';
+import { consumeInTx } from './reservation';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
 
@@ -120,6 +121,11 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         [tenant]
       );
       const number = await allocateNumber('sale', Number(last.rows[0]?.number) || 0);
+
+      // 预留消耗（CAP-GAP-001 allocation.allocate）：出库前先消耗对应预留（FIFO 扣减）
+      for (const rv of (body.reservations || []) as any[]) {
+        await consumeInTx(tx, tenant, String(rv.product || ''), String(rv.warehouse || saleWh), Number(rv.quantity) || 0);
+      }
 
       for (const p of prepared) {
         if (saleWh === 'default') {

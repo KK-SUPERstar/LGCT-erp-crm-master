@@ -245,6 +245,32 @@ const MIGRATIONS = [
       `UPDATE "inventories" SET "warehouse" = 'default' WHERE "warehouse" IS NULL OR "warehouse" = ''`,
     ],
   },
+  {
+    version: '006_allocation_reservations',
+    label: '库存预留/分配模型（CAP-GAP-001 allocation.allocate）',
+    sqls: [
+      // 预留表：硬/软预留、TTL、批次；出库消耗、取消释放
+      `CREATE TABLE IF NOT EXISTS "reservations" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "product" VARCHAR(64),
+        "warehouse" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "quantity" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "type" VARCHAR(16) NOT NULL DEFAULT 'soft',
+        "batch" VARCHAR(64),
+        "expiresAt" TIMESTAMPTZ,
+        "sourceType" VARCHAR(64),
+        "sourceId" VARCHAR(64),
+        "note" TEXT,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_reservations_tenant"
+       ON "reservations" ("tenant_id", "product", "warehouse", "expiresAt")`,
+    ],
+  },
 ];
 
 /* ============================================================
