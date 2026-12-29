@@ -23,6 +23,9 @@ const emptyForm = {
   costPrice: 0,
   retailPrice: 0,
   minStock: 0,
+  maxStock: 0,
+  moq: 0,
+  packSize: 0,
   description: '',
   image: '',
 };
@@ -111,6 +114,9 @@ export default function ProductPage() {
       costPrice: Number(row.costPrice || 0),
       retailPrice: Number(row.retailPrice || 0),
       minStock: Number(row.minStock || 0),
+      maxStock: Number(row.maxStock || 0),
+      moq: Number(row.moq || 0),
+      packSize: Number(row.packSize || 0),
       description: row.description || '',
       image: row.image || '',
     });
@@ -432,6 +438,29 @@ export default function ProductPage() {
             placeholder="安全库存"
             className="num h-9 text-cn-sm"
           />
+          <Input
+            type="number"
+            value={form.maxStock || ''}
+            onChange={(e) => setForm((f) => ({ ...f, maxStock: Number(e.target.value) }))}
+            placeholder="最大库存（补货目标）"
+            className="num h-9 text-cn-sm"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              type="number"
+              value={form.moq || ''}
+              onChange={(e) => setForm((f) => ({ ...f, moq: Number(e.target.value) }))}
+              placeholder="最小起订量"
+              className="num h-9 text-cn-sm"
+            />
+            <Input
+              type="number"
+              value={form.packSize || ''}
+              onChange={(e) => setForm((f) => ({ ...f, packSize: Number(e.target.value) }))}
+              placeholder="包装倍数"
+              className="num h-9 text-cn-sm"
+            />
+          </div>
           {form.retailPrice > 0 && form.costPrice > 0 && (
             <p className="text-cn-xs text-ink-3">
               毛利率 {(((form.retailPrice - form.costPrice) / form.retailPrice) * 100).toFixed(1)}% ·

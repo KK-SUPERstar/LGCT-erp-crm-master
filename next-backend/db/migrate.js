@@ -551,6 +551,16 @@ const MIGRATIONS = [
        ON "saleallocations" ("tenant_id", "product", "warehouse", "priority" DESC, "allocatedAt" DESC)`,
     ],
   },
+  {
+    version: '019_min_max_replenish',
+    label: '最小最大补货策略（CAP-GAP-013 inventory.min_max_replenish）',
+    sqls: [
+      // 补货策略：maxStock 目标/上限库存、moq 最小起订量、packSize 包装倍数
+      `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "maxStock" NUMERIC(18,4) DEFAULT 0`,
+      `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "moq" NUMERIC(18,4) DEFAULT 0`,
+      `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "packSize" NUMERIC(18,4) DEFAULT 0`,
+    ],
+  },
 ];
 
 /* ============================================================

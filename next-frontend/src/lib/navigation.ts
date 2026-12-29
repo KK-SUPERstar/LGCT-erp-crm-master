@@ -133,6 +133,7 @@ export const NAV_ITEMS: NavItem[] = [
         title: '采购业务',
         children: [
           { title: '产品管理', href: '/product' },
+          { title: '补货建议', href: '/product/replenish' },
           { title: '供应商管理', href: '/supplier' },
           { title: '新增采购入库单', href: '/purchase/create' },
           { title: '采购退货', href: '/purchase-return' },

@@ -97,6 +97,8 @@ const MAP: Record<string, Record<string, Handler>> = {
     submitPrice: product.submitPrice,
     stockAlert: product.stockAlert,
     bulkCreate: product.bulkCreate,
+    replenish: product.replenish,
+    'replenish-convert': product.replenishConvert,
   },
   pricing: {
     save: pricing.save,

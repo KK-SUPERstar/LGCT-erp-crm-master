@@ -6,10 +6,12 @@
 import { NextResponse } from 'next/server';
 import { query, queryOne, execute } from '@/lib/db/pool';
 import { resolveTenant } from '@/lib/db/tenant';
-import { genId, round2 } from '@/lib/db/num';
+import { genId, round2, round4 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { findUnsafeField } from '@/lib/http/inputGuard';
+import { availableQty } from './inventory';
+import { create as createPurchase } from './purchase';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /** 商品基础字段（不含价格，价格走审核） */
@@ -38,9 +40,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const image = String(body.image || '').trim() || null;
   await execute(
     `INSERT INTO "products"
-       ("_id","removed","tenant_id","name","barcode","category","unit","supplier","minStock","description","image",
+       ("_id","removed","tenant_id","name","barcode","category","unit","supplier","minStock","maxStock","moq","packSize","description","image",
         "costPrice","retailPrice","stock","createdBy","updated","created")
-     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,now(),now())`,
+     VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16,now(),now())`,
     [
       id,
       tenant,
@@ -50,6 +52,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       body.unit || '件',
       body.supplier || null,
       round2(body.minStock) || 0,
+      round2(body.maxStock) || 0,
+      round2(body.moq) || 0,
+      round2(body.packSize) || 0,
       body.description || null,
       image,
       round2(body.costPrice) || 0,
@@ -103,6 +108,12 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
             ? null
             : body[f];
     values.push(value);
+    sets.push(`"${f}" = $${values.length + 1}`);
+  }
+  // 补货策略数值字段（CAP-GAP-013）：maxStock/moq/packSize
+  for (const f of ['maxStock', 'moq', 'packSize'] as const) {
+    if (body[f] === undefined) continue;
+    values.push(round2(body[f]) || 0);
     sets.push(`"${f}" = $${values.length + 1}`);
   }
   values.unshift(id);
@@ -263,4 +274,59 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
   }
 
   return ok({ successCount: created.length, failCount: failures.length, autoCreatedProducts: autoCreated, failures }, `批量导入完成，成功 ${created.length} 条，失败 ${failures.length} 条`);
+}
+
+/** 建议补货量计算（CAP-GAP-013 inventory.min_max_replenish）：
+ *  目标库存 = maxStock（>0 时）或 minStock；缺口 = 目标 − 可用；
+ *  按包装倍数 packSize 向上取整；不足最小起订量 moq 时取 moq。 */
+export function suggestedReplenish(available: number, minStock: number, maxStock: number, moq: number, packSize: number): number {
+  const target = Number(maxStock) > 0 ? Number(maxStock) : Number(minStock) || 0;
+  let gap = round4(target - available);
+  if (gap <= 0) return 0;
+  const pack = Number(packSize) || 0;
+  if (pack > 0) gap = Math.ceil(gap / pack - 1e-9) * pack;
+  const moqv = Number(moq) || 0;
+  if (moqv > 0 && gap < moqv) gap = moqv;
+  return round4(gap);
+}
+
+/** 补货建议列表（CAP-GAP-013）：低库存（可用 ≤ minStock）商品 + 建议补货量。 */
+export async function replenish(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const rows = await query(
+    `SELECT * FROM "products" WHERE "removed" = false AND "tenant_id" = $1
+       AND COALESCE("minStock",0) > 0
+       AND COALESCE("stock",0) <= COALESCE("minStock",0)
+     ORDER BY (COALESCE("minStock",0) - COALESCE("stock",0)) DESC`,
+    [tenant]
+  );
+  const txLike = { query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any;
+  const out = [];
+  for (const p of rows) {
+    const available = await availableQty(txLike, tenant, p._id, warehouse);
+    if (available > Number(p.minStock || 0) + 0.0001) continue; // 按仓可用量复核：默认仓 stock 已含，非默认仓可能已补
+    out.push({
+      product: p._id, name: p.name, barcode: p.barcode || '', supplier: p.supplier || null,
+      stock: round4(available), minStock: Number(p.minStock) || 0, maxStock: Number(p.maxStock) || 0,
+      moq: Number(p.moq) || 0, packSize: Number(p.packSize) || 0,
+      suggestedQty: suggestedReplenish(available, Number(p.minStock) || 0, Number(p.maxStock) || 0, Number(p.moq) || 0, Number(p.packSize) || 0),
+    });
+  }
+  return ok(out, '补货建议获取成功');
+}
+
+/** 补货建议转采购单（CAP-GAP-013）：POST {supplier, warehouse?, items:[{product, quantity}]}。 */
+export async function replenishConvert(ctx: Ctx): Promise<NextResponse> {
+  const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const supplier = String(body.supplier || '');
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!supplier) return fail('请选择供应商', 400);
+  if (!items.length) return fail('请至少包含一条补货明细', 400);
+  const synthCtx = {
+    admin: ctx.admin,
+    req: { nextUrl: { searchParams: new URLSearchParams() }, json: async () => body },
+  } as unknown as Ctx;
+  return createPurchase(synthCtx);
 }

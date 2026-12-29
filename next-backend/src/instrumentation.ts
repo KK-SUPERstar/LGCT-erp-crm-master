@@ -28,6 +28,7 @@ const REQUIRED_MIGRATIONS = [
   '016_credit_terms',
   '017_batch_priority',
   '018_demand_priority',
+  '019_min_max_replenish',
 ];
 
 async function assertSchemaReady(): Promise<void> {
