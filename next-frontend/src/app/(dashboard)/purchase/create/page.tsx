@@ -29,6 +29,7 @@ export default function PurchaseCreatePage() {
   const [products, setProducts] = useState<any[]>([]);
   const [supplier, setSupplier] = useState<string>('');
   const [note, setNote] = useState('');
+  const [currency, setCurrency] = useState('CNY');
   const [rows, setRows] = useState<Row[]>([{ key: 1, quantity: 1, costPrice: 0 }]);
   const [saving, setSaving] = useState(false);
   const [scan, setScan] = useState('');
@@ -158,7 +159,7 @@ export default function PurchaseCreatePage() {
       .map((r) => ({ product: r.product, quantity: Number(r.quantity), costPrice: Number(r.costPrice) }));
     setSaving(true);
     try {
-      await http.post('purchase/create', { supplier, items, note, date: new Date().toISOString() });
+      await http.post('purchase/create', { supplier, items, note, date: new Date().toISOString(), currency });
       localStorage.removeItem(DRAFT_KEY);
       toast.success('采购单已创建，待审核通过后收货入库');
       router.push('/purchase/orders');
@@ -312,6 +313,24 @@ export default function PurchaseCreatePage() {
 
           <SectionCard title="备注" hint="交期、运输方式、约定条款">
             <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="补充说明（可选）" className="min-h-24 text-cn-sm" />
+          </SectionCard>
+
+          <SectionCard title="币种" hint="外币采购单按建单汇率折算为本位币入账，报表禁止跨币种直接相加">
+            <div className="flex items-center gap-3">
+              <Select value={currency} onValueChange={setCurrency}>
+                <SelectTrigger className="h-9 w-40">
+                  <SelectValue placeholder="选择币种" />
+                </SelectTrigger>
+                <SelectContent>
+                  {['CNY', 'USD', 'EUR', 'HKD', 'JPY', 'GBP', 'SGD', 'TWD'].map((c) => (
+                    <SelectItem key={c} value={c}>{c}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-cn-xs text-ink-3">
+                {currency === 'CNY' ? '本位币，汇率固定 1' : '按设置页汇率表折算为本位币'}
+              </p>
+            </div>
           </SectionCard>
         </div>
 

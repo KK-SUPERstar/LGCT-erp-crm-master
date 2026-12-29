@@ -19,6 +19,7 @@ const emptyForm = {
   purchase: '',
   amount: 0,
   date: today(),
+  currency: 'CNY',
   payToName: '',
   method: '银行转账',
   ref: '',
@@ -78,6 +79,7 @@ export default function PaymentOutListPage() {
       const payload: any = {
         amount: Number(form.amount),
         date: form.date ? new Date(form.date).toISOString() : new Date().toISOString(),
+        currency: form.currency || 'CNY',
         method: form.method || undefined,
         ref: form.ref || undefined,
         description: form.description || undefined,
@@ -254,6 +256,17 @@ export default function PaymentOutListPage() {
             className="num h-11 text-cn-lg font-semibold"
           />
           <Input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} className="h-9" />
+          <select
+            value={form.currency || 'CNY'}
+            onChange={(e) => set('currency', e.target.value)}
+            className="h-9 w-full rounded-control border border-line bg-surface px-3 text-cn-sm text-ink"
+          >
+            {['CNY', 'USD', 'EUR', 'HKD', 'JPY', 'GBP', 'SGD', 'TWD'].map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
           <select
             value={form.method}
             onChange={(e) => set('method', e.target.value)}

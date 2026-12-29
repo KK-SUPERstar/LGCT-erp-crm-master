@@ -11,6 +11,7 @@ import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2, round4 } from '@/lib/db/num';
 import { resolveTenant } from '@/lib/db/tenant';
+import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { ok, fail, notFound } from '@/lib/http/response';
 import { json, pageParams, qs } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -85,14 +86,15 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }
 
       const purchaseId = genId();
+      const docCurrency = await resolveDocumentCurrency(body, tenant);
       const itemsJson = prepared.map((p) => ({
         product: p.productId, barcode: p.barcode, name: p.name, quantity: p.quantity, costPrice: p.costPrice, amount: p.amount,
       }));
       await tx.query(
         `INSERT INTO "purchases"
-         ("_id","removed","tenant_id","number","createdBy","supplier","date","items","totalAmount","paidAmount","returnedAmount","payments","payableStatus","status","auditStatus","note","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,0,0,'[]'::jsonb,'open','pending','pending',$9,now(),now())`,
-        [purchaseId, tenant, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, note?.trim() || null]
+         ("_id","removed","tenant_id","number","createdBy","supplier","date","items","totalAmount","paidAmount","returnedAmount","payments","payableStatus","status","auditStatus","note","currency","exchangeRate","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,0,0,'[]'::jsonb,'open','pending','pending',$9,$10,$11,now(),now())`,
+        [purchaseId, tenant, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
       );
 
       const created = await tx.query(

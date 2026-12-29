@@ -2,13 +2,21 @@
  * 财务统计（原生 pg）。
  * 修复旧版口径：销售退货纳入应收冲减（关联销售单的 returnDeducted 已实时维护，
  * 这里应收 = 销售未收（含退货冲减）+ 发票未收）。
+ * 多币种（B-023）：所有金额一律先按单据 exchangeRate 折算为本位币再聚合，
+ * 禁止跨币种直接相加；响应附带币种口径（本位币 + 实际出现的币种）。
  */
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db/pool';
 import { ok } from '@/lib/http/response';
 import { round2 } from '@/lib/db/num';
 import { resolveTenant } from '@/lib/db/tenant';
+import { toBaseAmount, readCurrencySettings } from '@/lib/db/currency';
 import type { Ctx } from '@/lib/http/crudHandler';
+
+/** 单据原币金额 → 本位币金额（汇率缺省按 1，存量数据兼容）。 */
+function base(amount: number, row: any): number {
+  return toBaseAmount(amount, row?.exchangeRate);
+}
 
 export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const from = ctx.req.nextUrl.searchParams.get('from');
@@ -41,7 +49,17 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
       query(`SELECT * FROM "suppliers" WHERE "removed" = false AND "tenant_id" = $1`, [tenant]),
     ]);
 
-  // 往来单位应收应付
+  // 币种口径：本位币 + 参与聚合的实际币种（报表按本位币折算，跨币种不直接相加）
+  const settings = await readCurrencySettings(tenant);
+  const currencies = new Set<string>([settings.defaultCurrency]);
+  const trackCurrency = (row: any) => {
+    const cur = String(row?.currency || '').trim().toUpperCase();
+    if (cur) currencies.add(cur);
+  };
+  sales.forEach(trackCurrency); invoices.forEach(trackCurrency); payments.forEach(trackCurrency);
+  paymentouts.forEach(trackCurrency); purchases.forEach(trackCurrency); purchaseReturns.forEach(trackCurrency);
+
+  // 往来单位应收应付（本位币）
   const partyMap = new Map<string, any>();
   const ensureParty = (id: any, name: any, type: string) => {
     const key = `${type}:${id ? String(id) : 'unknown:' + (name || '未指定')}`;
@@ -52,23 +70,23 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
   };
 
   sales.forEach((s: any) => {
-    const outstanding = Number(s.totalAmount) - Number(s.paidAmount) - Number(s.returnDeducted || 0);
+    const outstanding = base(Number(s.totalAmount) - Number(s.paidAmount) - Number(s.returnDeducted || 0), s);
     if (Math.abs(outstanding) < 0.005) return;
     ensureParty(s.client, s.clientName, 'customer').receivable += outstanding;
   });
   invoices.forEach((inv: any) => {
-    const outstanding = Number(inv.total) - Number(inv.discount) - Number(inv.credit);
+    const outstanding = base(Number(inv.total) - Number(inv.discount) - Number(inv.credit), inv);
     if (Math.abs(outstanding) < 0.005) return;
     ensureParty(inv.client, inv.clientName, 'customer').receivable += outstanding;
   });
   purchases.forEach((p: any) => {
-    ensureParty(p.supplier, p.supplierName, 'supplier').payable += Number(p.totalAmount);
+    ensureParty(p.supplier, p.supplierName, 'supplier').payable += base(Number(p.totalAmount), p);
   });
   purchaseReturns.forEach((r: any) => {
-    ensureParty(r.supplier, r.supplierName, 'supplier').payable -= Number(r.totalAmount);
+    ensureParty(r.supplier, r.supplierName, 'supplier').payable -= base(Number(r.totalAmount), r);
   });
   paymentouts.forEach((p: any) => {
-    ensureParty(p.supplier, p.supplierName || p.payToName, 'supplier').payable -= Number(p.amount);
+    ensureParty(p.supplier, p.supplierName || p.payToName, 'supplier').payable -= base(Number(p.amount), p);
   });
 
   const receivablePayable = Array.from(partyMap.values())
@@ -76,53 +94,53 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
     .filter((c) => Math.abs(c.receivable) > 0.005 || Math.abs(c.payable) > 0.005)
     .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
 
-  // 现金流按日
+  // 现金流按日（本位币）
   const dayMap = new Map<string, any>();
-  const addFlow = (date: any, inflow: number, outflow: number) => {
+  const addFlow = (date: any, inflow: number, outflow: number, row: any) => {
     if (!date) return;
     const d = new Date(date);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (!dayMap.has(key)) dayMap.set(key, { date: key, inflow: 0, outflow: 0 });
-    const row = dayMap.get(key);
-    row.inflow += inflow || 0;
-    row.outflow += outflow || 0;
+    const row0 = dayMap.get(key);
+    row0.inflow += base(inflow || 0, row);
+    row0.outflow += base(outflow || 0, row);
   };
-  payments.forEach((p: any) => addFlow(p.date, p.amount, 0));
-  otherincomes.forEach((o: any) => addFlow(o.date, o.amount, 0));
-  paymentouts.forEach((p: any) => addFlow(p.date, 0, p.amount));
-  expenses.forEach((e: any) => addFlow(e.date, 0, e.amount));
+  payments.forEach((p: any) => addFlow(p.date, p.amount, 0, p));
+  otherincomes.forEach((o: any) => addFlow(o.date, o.amount, 0, o));
+  paymentouts.forEach((p: any) => addFlow(p.date, 0, p.amount, p));
+  expenses.forEach((e: any) => addFlow(e.date, 0, e.amount, e));
 
   const cashFlow = Array.from(dayMap.values())
     .map((r) => ({ ...r, inflow: round2(r.inflow), outflow: round2(r.outflow), net: round2(r.inflow - r.outflow) }))
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .slice(-90);
 
-  // 费用/收入
+  // 费用/收入（本位币）
   const groupByCategory = (list: any[]) => {
     const m = new Map<string, number>();
-    list.forEach((x) => m.set(x.category || '未分类', (m.get(x.category || '未分类') || 0) + Number(x.amount)));
+    list.forEach((x) => m.set(x.category || '未分类', (m.get(x.category || '未分类') || 0) + base(Number(x.amount), x)));
     return Array.from(m.entries()).map(([category, amount]) => ({ category, amount: round2(amount) })).sort((a, b) => b.amount - a.amount);
   };
-  const totalExpense = round2(expenses.reduce((s, x) => s + Number(x.amount), 0));
-  const totalIncome = round2(otherincomes.reduce((s, x) => s + Number(x.amount), 0));
+  const totalExpense = round2(expenses.reduce((s, x) => s + base(Number(x.amount), x), 0));
+  const totalIncome = round2(otherincomes.reduce((s, x) => s + base(Number(x.amount), x), 0));
 
-  // 利润
+  // 利润（本位币）
   const productCostMap = new Map(products.map((p: any) => [String(p._id), Number(p.costPrice) || 0]));
   const costOfSale = (sale: any) => {
     const snapshot = Number(sale.totalCost) || 0;
-    if (snapshot > 0) return snapshot;
+    if (snapshot > 0) return base(snapshot, sale);
     return (sale.items || []).reduce((acc: number, it: any) => {
       const pid = it.product ? it.product._id || it.product : null;
       return acc + (pid ? productCostMap.get(String(pid)) || 0 : 0) * (Number(it.quantity) || 0);
     }, 0);
   };
-  const salesRevenue = round2(sales.reduce((s, x) => s + Number(x.totalAmount), 0));
+  const salesRevenue = round2(sales.reduce((s, x) => s + base(Number(x.totalAmount), x), 0));
   const salesCost = round2(sales.reduce((s, x) => s + costOfSale(x), 0));
   const grossProfit = round2(salesRevenue - salesCost);
 
-  // 资产
-  const totalIn = round2(payments.reduce((s, x) => s + Number(x.amount), 0) + totalIncome);
-  const totalOut = round2(paymentouts.reduce((s, x) => s + Number(x.amount), 0) + totalExpense);
+  // 资产（本位币）
+  const totalIn = round2(payments.reduce((s, x) => s + base(Number(x.amount), x), 0) + totalIncome);
+  const totalOut = round2(paymentouts.reduce((s, x) => s + base(Number(x.amount), x), 0) + totalExpense);
   const cash = round2(totalIn - totalOut);
   const inventoryValue = round2(products.reduce((s, p: any) => s + (Number(p.stock) || 0) * (Number(p.costPrice) || 0), 0));
   const receivableTotal = round2(receivablePayable.reduce((s, p) => s + Math.max(0, p.receivable), 0));
@@ -130,6 +148,7 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const assetsTotal = round2(cash + inventoryValue + receivableTotal);
 
   return ok({
+    currency: { base: settings.defaultCurrency, rates: settings.exchangeRates, present: Array.from(currencies) },
     receivablePayable,
     cashFlow,
     expenseIncome: { totalExpense, totalIncome, expenses: groupByCategory(expenses), incomes: groupByCategory(otherincomes) },
@@ -137,7 +156,7 @@ export async function analytics(ctx: Ctx): Promise<NextResponse> {
       salesRevenue, salesCost, grossProfit,
       otherIncome: totalIncome, expenses: totalExpense,
       netProfit: round2(grossProfit + totalIncome - totalExpense),
-      invoiceRevenue: round2(invoices.reduce((s, x) => s + Number(x.total), 0)),
+      invoiceRevenue: round2(invoices.reduce((s, x) => s + base(Number(x.total), x), 0)),
       estimatedCostCount: sales.filter((s: any) => !(Number(s.totalCost) > 0)).length,
     },
     balance: {

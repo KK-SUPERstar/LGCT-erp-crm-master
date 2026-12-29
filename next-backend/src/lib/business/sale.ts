@@ -10,6 +10,7 @@ import { ok, fail, notFound } from '@/lib/http/response';
 import { json, pageParams, qs } from '@/lib/http/req';
 import { hydrateRefs } from '@/lib/db/hydrate';
 import { resolveTenant } from '@/lib/db/tenant';
+import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
 
@@ -131,6 +132,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }
 
       const saleId = genId();
+      const docCurrency = await resolveDocumentCurrency(body, tenant);
       const itemsJson = prepared.map((p) => ({
         product: p.productId, barcode: p.barcode, name: p.name,
         quantity: p.quantity, price: p.price, costPrice: p.costPrice, amount: p.amount,
@@ -141,12 +143,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const receivableStatus = autoConfirm ? 'confirmed' : 'pending';
       await tx.query(
         `INSERT INTO "sales"
-         ("_id","removed","tenant_id","number","createdBy","client","date","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,0,'unpaid','[]'::jsonb,$11,$12,$13,'open',0,'confirmed',$14,'pending','pending',now(),now())`,
+         ("_id","removed","tenant_id","number","createdBy","client","date","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","currency","exchangeRate","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,0,'unpaid','[]'::jsonb,$11,$12,$13,'open',0,'confirmed',$14,'pending','pending',$15,$16,now(),now())`,
         [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), JSON.stringify(itemsJson),
          totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
          autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
-         note?.trim() || null]
+         note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
       );
 
       for (const p of prepared) {

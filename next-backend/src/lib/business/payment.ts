@@ -9,6 +9,7 @@ import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
 import { toCents, centsToNumber, subCents } from '@/lib/db/money';
 import { resolveTenant } from '@/lib/db/tenant';
+import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
@@ -63,11 +64,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         }
 
         const paymentId = genId();
+        const docCurrency = await resolveDocumentCurrency(body, tenant);
         await tx.query(
           `INSERT INTO "payments"
-           ("_id","removed","tenant_id","createdBy","number","client","sale","date","amount","paymentMode","currency","ref","description","updated","created")
-           VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'NA',$10,$11,now(),now())`,
-          [paymentId, tenant, ctx.admin._id, number, body.client || (s.client && s.client._id) || s.client, saleId, date, amount, paymentMode, body.ref || null, body.description || null]
+           ("_id","removed","tenant_id","createdBy","number","client","sale","date","amount","paymentMode","currency","exchangeRate","ref","description","updated","created")
+           VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now(),now())`,
+          [paymentId, tenant, ctx.admin._id, number, body.client || (s.client && s.client._id) || s.client, saleId, date, amount, paymentMode, docCurrency.currency, docCurrency.exchangeRate, body.ref || null, body.description || null]
         );
 
         // 原子累加 paidAmount（单条 UPDATE + 条件，防超收）
@@ -141,11 +143,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }
 
       const paymentId = genId();
+      const docCurrency = await resolveDocumentCurrency(body, tenant);
       await tx.query(
         `INSERT INTO "payments"
-         ("_id","removed","tenant_id","createdBy","number","client","invoice","date","amount","paymentMode","currency","ref","description","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'NA',$10,$11,now(),now())`,
-        [paymentId, tenant, ctx.admin._id, number, body.client || (i.client && i.client._id) || i.client, invoiceId, date, amount, paymentMode, body.ref || null, body.description || null]
+         ("_id","removed","tenant_id","createdBy","number","client","invoice","date","amount","paymentMode","currency","exchangeRate","ref","description","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now(),now())`,
+        [paymentId, tenant, ctx.admin._id, number, body.client || (i.client && i.client._id) || i.client, invoiceId, date, amount, paymentMode, docCurrency.currency, docCurrency.exchangeRate, body.ref || null, body.description || null]
       );
 
       // 原子累加 credit + 防超收

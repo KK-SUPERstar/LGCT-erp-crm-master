@@ -4,6 +4,7 @@
 import { NextResponse } from 'next/server';
 import { execute, withTransaction } from '@/lib/db/pool';
 import { resolveTenant } from '@/lib/db/tenant';
+import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { genId, round2 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
@@ -42,12 +43,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         const supplier = supplierId || (p.supplier && p.supplier._id) || p.supplier || null;
         const supplierName = (p.supplier && p.supplier.name) || '';
         const paymentId = genId();
+        const docCurrency = await resolveDocumentCurrency(body, tenant);
 
         await tx.query(
           `INSERT INTO "paymentouts"
-           ("_id","removed","tenant_id","createdBy","supplier","purchase","payToName","date","amount","method","ref","description","updated","created")
-           VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now(),now())`,
-          [paymentId, tenant, ctx.admin._id, supplier, purchaseId, payToName || supplierName, date, amount, body.method || '', body.ref || '', body.description || '']
+           ("_id","removed","tenant_id","createdBy","supplier","purchase","payToName","date","amount","method","currency","exchangeRate","ref","description","updated","created")
+           VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now(),now())`,
+          [paymentId, tenant, ctx.admin._id, supplier, purchaseId, payToName || supplierName, date, amount, body.method || '', docCurrency.currency, docCurrency.exchangeRate, body.ref || '', body.description || '']
         );
 
         // 原子防超付
@@ -90,11 +92,12 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
       // 零散付款
       const paymentId = genId();
+      const docCurrency = await resolveDocumentCurrency(body, tenant);
       await tx.query(
         `INSERT INTO "paymentouts"
-         ("_id","removed","tenant_id","createdBy","supplier","purchase","payToName","date","amount","method","ref","description","updated","created")
-         VALUES ($1,false,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,now(),now())`,
-        [paymentId, tenant, ctx.admin._id, supplierId || null, payToName, date, amount, body.method || '', body.ref || '', body.description || '']
+         ("_id","removed","tenant_id","createdBy","supplier","purchase","payToName","date","amount","method","currency","exchangeRate","ref","description","updated","created")
+         VALUES ($1,false,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11,$12,now(),now())`,
+        [paymentId, tenant, ctx.admin._id, supplierId || null, payToName, date, amount, body.method || '', docCurrency.currency, docCurrency.exchangeRate, body.ref || '', body.description || '']
       );
       const payment = (await tx.query(
         `SELECT * FROM "paymentouts" WHERE "_id" = $1 AND "tenant_id" = $2`,

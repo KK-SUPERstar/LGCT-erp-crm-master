@@ -51,7 +51,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       await tx.query(
         `INSERT INTO "inventories"
          ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","unitCost","date","note","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,'manual',$7,$8,$9,$10,now(),now())`,
+         VALUES ($1,false,$2,$3,$4,$5,$6,'manual',$7,$8,$9,now(),now())`,
         [invId, tenant, ctx.admin._id, product, type, qty, round2(unitCost), date ? new Date(date) : new Date(), note || null]
       );
       const created = await tx.query(

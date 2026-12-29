@@ -8,6 +8,7 @@ import { genId } from '@/lib/db/num';
 import { authenticate } from '@/lib/auth';
 import { ok, fail, unauthorized, notFound } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
+import { validateCurrencySetting } from '@/lib/db/currency';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,10 +73,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
 
   const body = await json(req);
   const id = genId();
+  const normalized = validateCurrencySetting(String(body.settingKey || ''), body.settingValue);
+  if (normalized instanceof Error) return fail(normalized.message, 400);
+  const settingValue = normalized === null ? body.settingValue ?? null : normalized;
   await execute(
     `INSERT INTO "settings" ("_id","removed","enabled","settingCategory","settingKey","settingValue","valueType","isPrivate","isCoreSetting")
      VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, body.enabled !== false, (body.settingCategory || 'general').toLowerCase(), String(body.settingKey).toLowerCase(), body.settingValue ?? null, body.valueType || 'String', Boolean(body.isPrivate), Boolean(body.isCoreSetting)]
+    [id, body.enabled !== false, (body.settingCategory || 'general').toLowerCase(), String(body.settingKey).toLowerCase(), settingValue, body.valueType || 'String', Boolean(body.isPrivate), Boolean(body.isCoreSetting)]
   );
   const row = await queryOne(`SELECT * FROM "settings" WHERE "_id" = $1`, [id]);
   return ok(row, '创建成功');
@@ -104,9 +108,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
 
   if (action === 'updateBySettingKey') {
     const key = path[1];
+    const normalized = validateCurrencySetting(key, body.settingValue);
+    if (normalized instanceof Error) return fail(normalized.message, 400);
+    const value = normalized === null ? body.settingValue ?? null : normalized;
     await execute(
       `UPDATE "settings" SET "settingValue" = $2 WHERE "settingKey" = $1 AND "removed" = false`,
-      [key, body.settingValue ?? null]
+      [key, value]
     );
     const row = await queryOne(`SELECT * FROM "settings" WHERE "settingKey" = $1`, [key]);
     return ok(row, '更新成功');
@@ -116,6 +123,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
     const settings: any[] = body.settings || body.items || [];
     for (const s of settings) {
       if (!s.settingKey) continue;
+      const normalized = validateCurrencySetting(s.settingKey, s.settingValue);
+      if (normalized instanceof Error) return fail(normalized.message, 400);
+      if (normalized !== null) s.settingValue = normalized;
       // settingValue 是 JSONB：前端传裸字符串，统一包装成 JSON 字符串存储
       let val: any = s.settingValue ?? '';
       if (typeof val === 'string') {

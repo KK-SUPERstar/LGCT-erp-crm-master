@@ -37,6 +37,14 @@ const FINANCE_FIELDS: SettingField[] = [
   { key: 'currency_decimal', label: '小数位数' },
 ];
 
+/** 多币种（B-023）：本位币与汇率表（相对本位币，如 {"USD": 7.1, "HKD": 0.91}） */
+const CURRENCY_KEYS: SettingField[] = [
+  { key: 'default_currency', label: '本位币' },
+  { key: 'exchange_rates', label: '汇率表（JSON）' },
+];
+
+const CURRENCY_OPTIONS = ['CNY', 'USD', 'EUR', 'HKD', 'JPY', 'GBP', 'SGD', 'TWD'];
+
 const LOGIN_FIELDS: SettingField[] = [
   { key: 'login_page_brand_name', label: '品牌名称' },
   { key: 'login_page_title', label: '标题' },
@@ -99,6 +107,8 @@ const DEFAULTS: Record<string, string> = {
   currency_symbol: '¥',
   currency_name: '人民币',
   currency_decimal: '2',
+  default_currency: 'CNY',
+  exchange_rates: '{}',
   login_page_brand_name: '',
   login_page_title: '',
   login_page_subtitle: '',
@@ -113,6 +123,7 @@ const DEFAULTS: Record<string, string> = {
 const ALL_KEYS = [
   ...COMPANY_FIELDS,
   ...FINANCE_FIELDS,
+  ...CURRENCY_KEYS,
   ...LOGIN_FIELDS,
   { key: SHOW_INTRO_KEY, label: '显示简介' },
   ...PAYMENT_CHANNELS.flatMap((ch) => [
@@ -135,7 +146,9 @@ export default function SettingsPage() {
         const map: Record<string, string> = {};
         for (const item of list) {
           if (item?.settingKey) {
-            map[item.settingKey] = item.settingValue ?? '';
+            // settingValue 为 JSONB：对象（如 exchange_rates）序列化为 JSON 字符串回显
+            const v = item.settingValue;
+            map[item.settingKey] = typeof v === 'object' && v !== null ? JSON.stringify(v) : (v ?? '');
           }
         }
         setValues((prev) => ({ ...prev, ...map }));
@@ -191,9 +204,10 @@ export default function SettingsPage() {
 
       <Tabs defaultValue="company">
         <TabsList>
-          <TabsTrigger value="company">公司设置</TabsTrigger>
-          <TabsTrigger value="finance">财务设置</TabsTrigger>
-          <TabsTrigger value="login">登录页设置</TabsTrigger>
+        <TabsTrigger value="company">公司设置</TabsTrigger>
+        <TabsTrigger value="finance">财务设置</TabsTrigger>
+        <TabsTrigger value="currency">多币种</TabsTrigger>
+        <TabsTrigger value="login">登录页设置</TabsTrigger>
           <TabsTrigger value="payment">支付设置</TabsTrigger>
         </TabsList>
 
@@ -206,6 +220,35 @@ export default function SettingsPage() {
         <TabsContent value="finance" className="mt-4">
           <SectionCard title="财务设置" hint="货币与金额格式">
             <div>{renderFields(FINANCE_FIELDS)}</div>
+          </SectionCard>
+        </TabsContent>
+
+        <TabsContent value="currency" className="mt-4">
+          <SectionCard title="多币种" hint="本位币与汇率表：业务单据按建单汇率折算为本位币，报表禁止跨币种直接相加">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label>本位币</Label>
+                <select
+                  className="h-9 w-full rounded-control border bg-raised px-2 text-cn-sm"
+                  value={values['default_currency'] || 'CNY'}
+                  onChange={(e) => setValue('default_currency', e.target.value)}
+                >
+                  {CURRENCY_OPTIONS.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label>汇率表（相对本位币）</Label>
+                <textarea
+                  className="min-h-[88px] w-full rounded-control border bg-raised px-2 py-2 font-mono text-cn-xs"
+                  placeholder='{"USD": 7.1, "HKD": 0.91}'
+                  value={values['exchange_rates'] || '{}'}
+                  onChange={(e) => setValue('exchange_rates', e.target.value)}
+                />
+                <p className="text-cn-xs text-ink-3">币种代码 → 1 单位外币折合本位币的数量；本位币自身固定为 1</p>
+              </div>
+            </div>
           </SectionCard>
         </TabsContent>
 

@@ -197,6 +197,21 @@ const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS "idx_receivablesettlements_tenant" ON "receivablesettlements" ("tenant_id", "sale", "created" DESC)`,
     ],
   },
+  {
+    version: '004_multi_currency',
+    label: '业务单据币种与汇率列（multi-currency 地基）',
+    sqls: [
+      // 四张核心业务单据表增加币种与汇率（tenant_id 已在 002 落地）
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "currency" VARCHAR(8) DEFAULT 'CNY'`,
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "exchangeRate" NUMERIC(18,6) DEFAULT 1`,
+      `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "currency" VARCHAR(8) DEFAULT 'CNY'`,
+      `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "exchangeRate" NUMERIC(18,6) DEFAULT 1`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "currency" VARCHAR(8) DEFAULT 'CNY'`,
+      `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "exchangeRate" NUMERIC(18,6) DEFAULT 1`,
+      `ALTER TABLE "paymentouts" ADD COLUMN IF NOT EXISTS "currency" VARCHAR(8) DEFAULT 'CNY'`,
+      `ALTER TABLE "paymentouts" ADD COLUMN IF NOT EXISTS "exchangeRate" NUMERIC(18,6) DEFAULT 1`,
+    ],
+  },
 ];
 
 /* ============================================================
