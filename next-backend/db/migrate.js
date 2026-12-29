@@ -425,6 +425,37 @@ const MIGRATIONS = [
        ON "ncls" ("tenant_id", "supplier", "disposition")`,
     ],
   },
+  {
+    version: '014_quality_inspect',
+    label: '来料检验 IQC（CAP-GAP-019 quality.inspect）',
+    sqls: [
+      // 来料检验单：检验项目 + 状态机（pending → passed/failed/conditionally_accepted）
+      `CREATE TABLE IF NOT EXISTS "inspections" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "purchase" VARCHAR(64),
+        "supplier" VARCHAR(64),
+        "product" VARCHAR(64),
+        "batch" VARCHAR(64),
+        "quantity" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "items" JSONB NOT NULL DEFAULT '[]',
+        "status" VARCHAR(16) NOT NULL DEFAULT 'pending',
+        "conclusion" TEXT,
+        "inspector" VARCHAR(64),
+        "inspectedAt" TIMESTAMPTZ,
+        "date" TIMESTAMPTZ,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_inspections_tenant"
+       ON "inspections" ("tenant_id", "status", "date" DESC)`,
+      // QC 待检库存：收货入库默认待检（pending），检验通过转可用（passed），拒收（failed）
+      `ALTER TABLE "inventories" ADD COLUMN IF NOT EXISTS "qcStatus" VARCHAR(16) DEFAULT 'passed'`,
+      `UPDATE "inventories" SET "qcStatus" = 'passed' WHERE "qcStatus" IS NULL`,
+    ],
+  },
 ];
 
 /* ============================================================

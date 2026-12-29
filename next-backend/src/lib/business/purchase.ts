@@ -305,10 +305,11 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
         }
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,'in',$5,$6,'purchase',$7,$8,$9,$10,$11,now(),now())`,
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","qcStatus","updated","created")
+           VALUES ($1,false,$2,$3,$4,'in',$5,$6,'purchase',$7,$8,$9,$10,$11,'pending',now(),now())`,
           [genId(), tenant, ctx.admin._id, it.product, qty, wh, id, row.number, Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `采购入库单:${id}`]
         );
+        // QC 待检（CAP-GAP-019）：来料检验通过（passed）后转可用，拒收（failed）不可用
         // 批次成本入账（CAP-GAP-005）：每明细行一个批次，FIFO 扣减依据
         await tx.query(
           `INSERT INTO "batchcosts"

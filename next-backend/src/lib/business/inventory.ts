@@ -11,11 +11,13 @@ import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
 
-/** 按 (商品, 仓) 聚合可用库存：入库加、出库减（默认仓与 products.stock 一致）。 */
+/** 按 (商品, 仓) 聚合可用库存：入库加、出库减（默认仓与 products.stock 一致）。
+ *  QC 待检/拒收库存（qcStatus = pending/failed）不计入可用（CAP-GAP-019 quality.inspect）。 */
 export async function availableQty(tx: any, tenant: string, product: string, warehouse: string): Promise<number> {
   const r = await tx.query(
     `SELECT COALESCE(SUM(CASE WHEN "type" = 'in' THEN quantity ELSE -quantity END),0)::numeric(18,4) AS available
-     FROM "inventories" WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+     FROM "inventories" WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3
+       AND ("qcStatus" IS NULL OR "qcStatus" = 'passed')`,
     [tenant, product, warehouse]
   );
   return Number(r.rows[0]?.available) || 0;
@@ -219,7 +221,7 @@ export async function availability(ctx: Ctx): Promise<NextResponse> {
   const product = ctx.req.nextUrl.searchParams.get('product') || '';
   const warehouse = ctx.req.nextUrl.searchParams.get('warehouse') || '';
   const params: any[] = [tenant];
-  let where = `i."removed" = false AND i."tenant_id" = $1`;
+  let where = `i."removed" = false AND i."tenant_id" = $1 AND (i."qcStatus" IS NULL OR i."qcStatus" = 'passed')`;
   if (product) { params.push(product); where += ` AND "product" = $${params.length}`; }
   if (warehouse) { params.push(warehouse); where += ` AND "warehouse" = $${params.length}`; }
   const rows = await query(
