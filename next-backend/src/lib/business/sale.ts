@@ -98,26 +98,25 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   }
 
   // 合并校验库存（仓维度：默认仓沿用 products.stock 旧口径；其他仓按流水聚合）
-  // 预留模式（CAP-GAP-021 sales.allocate_stock）统一按 ATP 口径（聚合可用−活跃预留）校验承诺
+  // CAP-GAP-025 sales.post_inventory：建单只承诺（软预留），不扣库存；
+  //   可用 = 账面/聚合可用 − 活跃预留（硬+软），确认出库（delivery）时才实扣
   const saleWh = String(body.warehouse || 'default').trim() || 'default';
   const requested = mergeRequested(prepared.map((p) => ({ product: p.productId, quantity: p.quantity })));
   const txLike = { query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any;
   for (const [productId, need] of requested.entries()) {
     let available: number;
-    if (body.reserveStock) {
-      // ATP 口径（CAP-GAP-021）：聚合可用 − 活跃预留（硬+软），承诺不得超 ATP
-      available = await availableQty(txLike, tenant, productId, saleWh);
-      const resRows = await txLike.query(
-        `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved FROM "reservations"
-         WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
-        [tenant, productId, saleWh]
-      );
-      available = round4(available - (Number(resRows.rows[0]?.reserved) || 0));
-    } else if (saleWh === 'default') {
+    if (saleWh === 'default') {
       available = Number((await queryOne(`SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`, [productId, tenant]))?.stock) || 0;
     } else {
       available = await availableQty(txLike, tenant, productId, saleWh);
     }
+    // 活跃预留（硬+软）占用：预留模式按 ATP 口径；普通单同样按承诺口径校验（CAP-GAP-025）
+    const resRows = await txLike.query(
+      `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved FROM "reservations"
+       WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+      [tenant, productId, saleWh]
+    );
+    available = round4(available - (Number(resRows.rows[0]?.reserved) || 0));
     if (available < need) {
       return fail(`商品「${prepared.find((p) => p.productId === productId)?.name}」库存不足，仓「${saleWh}」当前可用 ${available}，需要 ${need}`);
     }
@@ -170,13 +169,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       for (const rv of (body.reservations || []) as any[]) {
         await consumeInTx(tx, tenant, String(rv.product || ''), String(rv.warehouse || saleWh), Number(rv.quantity) || 0);
       }
-
-      // FIFO 批次扣减（CAP-GAP-005 allocation.pick_fifo）：出库按入库日期扣减批次成本（预留模式延到出库确认）
-      for (const p of prepared) {
-        if (body.fifoPick && !body.reserveStock) {
-          await consumeBatchInTx(tx, tenant, p.productId, saleWh, Number(p.quantity) || 0);
-        }
-      }
+      // CAP-GAP-025：批次扣减不再在建单执行（fifoPick 建单扣批次与新口径冲突），统一移到出库确认（delivery）事务内
 
       const saleId = genId();
       const docCurrency = await resolveDocumentCurrency(body, tenant);
@@ -220,40 +213,25 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         );
       }
 
-      if (body.reserveStock) {
-        // 库存预留模式（CAP-GAP-021 sales.allocate_stock）：建单只承诺（硬预留），不扣库存；
-        // 库存扣减与出库流水延到出库确认（delivery）执行
-        for (const p of prepared) {
+      // CAP-GAP-025 sales.post_inventory：建单只承诺、不扣库存——
+      //   预留模式（reserveStock）建硬预留；普通单建软预留（TTL 7 天，出库确认时实扣）；
+      //   库存扣减与出库流水（含批次/库位）统一延到出库确认（delivery）事务内执行
+      for (const p of prepared) {
+        if (body.reserveStock) {
           await tx.query(
             `INSERT INTO "reservations"
                ("_id","removed","tenant_id","product","warehouse","quantity","type","expiresAt","sourceType","sourceId","note","createdBy","updated","created")
                VALUES ($1,false,$2,$3,$4,$5,'hard',NULL,'sale',$6,$7,$8,now(),now())`,
             [genId(), tenant, p.productId, saleWh, p.quantity, saleId, `销售建单预留（ATP）：${number}`, ctx.admin._id]
           );
+        } else {
+          await tx.query(
+            `INSERT INTO "reservations"
+               ("_id","removed","tenant_id","product","warehouse","quantity","type","expiresAt","sourceType","sourceId","note","createdBy","updated","created")
+               VALUES ($1,false,$2,$3,$4,$5,'soft',now() + interval '7 days','sale',$6,$7,$8,now(),now())`,
+            [genId(), tenant, p.productId, saleWh, p.quantity, saleId, `销售建单承诺（出库确认时扣减）：${number}`, ctx.admin._id]
+          );
         }
-      } else {
-        for (const p of prepared) {
-          if (saleWh === 'default') {
-            const r = await tx.query(
-              `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-               WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-              [p.productId, p.quantity, tenant]
-            );
-            if ((r.rowCount ?? 0) === 0) {
-              throw Object.assign(new Error(`商品「${p.name}」库存不足，可能已被其他单据占用`), { status: 400 });
-            }
-          }
-        }
-      }
-
-      for (const p of prepared) {
-        if (body.reserveStock) continue; // 预留模式：出库流水在出库确认时写
-        await tx.query(
-          `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,'out',$5,$6,'sale',$7,$8,$9,$10,$11,now(),now())`,
-          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, saleWh, saleId, number, p.costPrice, date ? new Date(date) : new Date(), `销售单:${saleId}`]
-        );
       }
 
       const created = await tx.query(
@@ -816,31 +794,57 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
       if (row.status === 'cancelled') throw Object.assign(new Error('已作废的销售单不能出库'), { status: 400 });
       if (row.deliveryStatus === 'confirmed') return ok(row, '该单已出库，无需重复操作');
-      // 预留模式出库（CAP-GAP-021 sales.allocate_stock）：建单只承诺（硬预留），出库确认时消耗预留 + 扣库存 + 写流水
+      // CAP-GAP-025 sales.post_inventory：扣库时点统一到出库确认（delivery）事务内——
+      //   消耗本单预留（软/硬）→ FIFO 批次拣货（批次成本）→ 扣 products.stock → 按批次段写库位出库流水
       const reservedRows = await tx.query(
-        `SELECT "product","warehouse","quantity" FROM "reservations"
+        `SELECT "_id","product","warehouse","quantity" FROM "reservations"
          WHERE "removed" = false AND "tenant_id" = $1 AND "sourceType" = 'sale' AND "sourceId" = $2`,
         [tenant, id]
       );
       if (reservedRows.rows.length > 0) {
+        // 消耗本单全部预留（含到期软预留——本单确认出库即履行承诺，不因 TTL 到期而漏扣）
         for (const rv of reservedRows.rows) {
-          await consumeInTx(tx, tenant, String(rv.product), String(rv.warehouse), Number(rv.quantity) || 0);
+          await tx.query(`UPDATE "reservations" SET "removed" = true, "updated" = now() WHERE "_id" = $1`, [rv._id]);
         }
         for (const it of row.items || []) {
+          const qty = Number(it.quantity) || 0;
+          const wh = String(it.warehouse || 'default');
+          // FIFO 批次拣货（CAP-GAP-005）：仅在存在批次跟踪时按入库日期扣批次成本
+          const batchRows = await tx.query(
+            `SELECT COUNT(*)::int AS n FROM "batchcosts"
+             WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3 AND "remaining" > 0`,
+            [tenant, it.product, wh]
+          );
+          const batchPlan = Number(batchRows.rows[0]?.n) > 0
+            ? await consumeBatchInTx(tx, tenant, String(it.product), wh, qty)
+            : [];
           const r = await tx.query(
             `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
              WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-            [it.product, Number(it.quantity) || 0, tenant]
+            [it.product, qty, tenant]
           );
           if ((r.rowCount ?? 0) === 0) {
             throw Object.assign(new Error(`商品「${it.name || it.product}」库存不足，无法出库`), { status: 400 });
           }
-          await tx.query(
-            `INSERT INTO "inventories"
-             ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-             VALUES ($1,false,$2,$3,$4,'out',$5,$6,'sale',$7,$8,$9,$10,$11,now(),now())`,
-            [genId(), tenant, ctx.admin._id, it.product, Number(it.quantity) || 0, String(it.warehouse || 'default'), id, row.number || '', Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `销售出库：${row.number || id}`]
-          );
+          if (batchPlan.length > 0) {
+            // 批次流水：按批次段各写一条出库流水（批次号 + 库位 + 批次单位成本）
+            for (const seg of batchPlan) {
+              await tx.query(
+                `INSERT INTO "inventories"
+                 ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","batch","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+                 VALUES ($1,false,$2,$3,$4,'out',$5,$6,$7,'sale',$8,$9,$10,$11,$12,now(),now())`,
+                [genId(), tenant, ctx.admin._id, it.product, seg.quantity, wh, seg.batch || null, id, row.number || '', seg.unitCost, row.date ? new Date(row.date) : new Date(), `销售出库（批次）：${row.number || id}`]
+              );
+            }
+          } else {
+            // 无批次跟踪：整行一条流水，成本取明细成本价
+            await tx.query(
+              `INSERT INTO "inventories"
+               ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","batch","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+               VALUES ($1,false,$2,$3,$4,'out',$5,$6,NULL,'sale',$7,$8,$9,$10,$11,now(),now())`,
+              [genId(), tenant, ctx.admin._id, it.product, qty, wh, id, row.number || '', Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `销售出库：${row.number || id}`]
+            );
+          }
         }
       }
       await tx.query(
