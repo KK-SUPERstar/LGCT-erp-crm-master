@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { get, post, del } from '@/lib/api';
+import { get, post, del, http } from '@/lib/api';
 import { PageShell, Drawer, FilterChip, KeyValue, ProgressBar } from '@/components/kit';
 import { Money, ActionLink, StatusTag, EmptyState } from '@/components/unslop/primitives';
 import { DataTable, type Column } from '@/components/data-table';
@@ -110,6 +110,18 @@ export default function SaleListPage() {
       load();
     } catch (e: any) {
       toast.error(e?.message || '删除失败');
+    }
+  };
+
+  const handleCancel = async (id: string) => {
+    const reason = window.prompt('请输入作废原因（未出库且未收款的单据可作废）');
+    if (reason === null) return;
+    try {
+      await http.patch(`sale/cancel/${id}`, { reason: reason.trim() || undefined });
+      toast.success('销售单已作废');
+      load();
+    } catch (e: any) {
+      toast.error(e?.message || '作废失败');
     }
   };
 
@@ -230,7 +242,12 @@ export default function SaleListPage() {
         <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <ActionLink onClick={() => router.push(`/sale/print/${r._id}`)}>详情</ActionLink>
           {r.paymentStatus !== 'paid' && <ActionLink tone="primary" onClick={() => openPay(r)}>收款</ActionLink>}
-          {r.status !== 'cancelled' && <ActionLink tone="danger" onClick={() => handleDelete(r._id)}>删除</ActionLink>}
+          {r.status !== 'cancelled' && (
+            <>
+              <ActionLink tone="danger" onClick={() => handleCancel(r._id)}>作废</ActionLink>
+              <ActionLink tone="danger" onClick={() => handleDelete(r._id)}>删除</ActionLink>
+            </>
+          )}
         </div>
       ),
     },

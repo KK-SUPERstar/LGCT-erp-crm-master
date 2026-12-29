@@ -342,6 +342,77 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
   }
 }
 
+/** 销售单作废（CAP-GAP-022 sales.cancel_order）：统一作废状态机。
+ *  校验未出库（deliveryStatus≠confirmed）且未收款（paidAmount=0）；
+ *  status → cancelled 并留痕（cancelledBy/cancelledAt/cancelReason）；
+ *  按流程释放预留（B-032 幂等释放 + 审计）与回补库存（建单扣过的库存冲销）。 */
+export async function cancel(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const body = await json(ctx.req);
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const reason = String(body.reason || '').trim() || '销售单作废';
+  try {
+    return await withTransaction(async (tx) => {
+      const sale = await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
+      const row = sale.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
+      if (row.status === 'cancelled') return ok(row, '该销售单已作废，无需重复操作');
+      if (String(row.deliveryStatus || '') === 'confirmed') {
+        throw Object.assign(new Error('已出库的销售单不能作废，请走销售退货流程'), { status: 400 });
+      }
+      if (Number(row.paidAmount) > 0) {
+        throw Object.assign(new Error(`该销售单已收款 ${row.paidAmount} 元，不能作废。请先冲销收款后再作废。`), { status: 400 });
+      }
+      await tx.query(
+        `UPDATE "sales" SET "status" = 'cancelled', "cancelledBy" = $2, "cancelledAt" = now(), "cancelReason" = $3, "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4`,
+        [id, ctx.admin._id, reason, tenant]
+      );
+      // 释放该销售单的活跃预留（CAP-GAP-008：取消路径幂等释放并写审计）
+      const releasedReservations = await releaseSaleReservationsInTx(tx, tenant, id, `销售单作废：${reason}`, ctx.admin._id);
+      // 回补库存：建单时扣过的库存冲销（reserved 模式无出库流水，仅释放预留）
+      const flows = await tx.query(
+        `SELECT * FROM "inventories"
+         WHERE "removed" = false AND "tenant_id" = $2
+           AND "sourceType" IN ('sale','saleAudit')
+           AND "sourceId" = $1`,
+        [id, tenant]
+      );
+      if (flows.rows.length) {
+        for (const f of flows.rows) {
+          const qty = Number(f.quantity) || 0;
+          const delta = f.type === 'in' ? -qty : qty;
+          if (String(f.warehouse || 'default') === 'default') {
+            const upd = await tx.query(
+              `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+               WHERE "_id" = $1 AND "tenant_id" = $3 AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
+              [f.product, delta, tenant]
+            );
+            if ((upd.rowCount ?? 0) === 0) {
+              throw Object.assign(new Error('库存不足，无法回滚该销售单的库存变动，请先核对库存流水'), { status: 409 });
+            }
+          }
+        }
+        await tx.query(
+          `UPDATE "inventories" SET "removed" = true
+           WHERE "sourceType" IN ('sale','saleAudit') AND "sourceId" = $1 AND "tenant_id" = $2`,
+          [id, tenant]
+        );
+      }
+      const updated = (await tx.query(
+        `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      )).rows[0];
+      return ok(updated, `销售单已作废${releasedReservations > 0 ? `，释放预留 ${releasedReservations} 条` : ''}`);
+    });
+  } catch (err: any) {
+    return fail(err.message || '作废失败', err.status || 500);
+  }
+}
+
 export async function analytics(ctx: Ctx): Promise<NextResponse> {
   const params = qs(ctx.req);
   const from = params.from;

@@ -579,6 +579,16 @@ const MIGRATIONS = [
       `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "orderedAt" TIMESTAMPTZ`,
     ],
   },
+  {
+    version: '022_sale_cancel',
+    label: '销售作废状态机（CAP-GAP-022 sales.cancel_order）',
+    sqls: [
+      // 作废留痕：作废人/作废时间/作废原因（统一作废状态机审计链）
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "cancelledBy" VARCHAR(64)`,
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "cancelledAt" TIMESTAMPTZ`,
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "cancelReason" TEXT`,
+    ],
+  },
 ];
 
 /* ============================================================
