@@ -20,6 +20,7 @@ import { resolveTenant, DEFAULT_TENANT } from '@/lib/db/tenant';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
+import { generateInTx } from './creditnote';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /** 反向扣回退货入库的库存，并冲销入库流水（幂等：流水已冲销则直接返回） */
@@ -295,6 +296,8 @@ export async function finance(ctx: Ctx): Promise<NextResponse> {
               },
               tenant
             );
+            // 生成贷项凭证（CAP-GAP-020 returns.credit_note）：按原销售行项目精确反冲收入、销项税与成本
+            await generateInTx(tx, tenant, row, ctx.admin._id);
           }
         }
       } else if (row.warehouseStatus === 'confirmed') {

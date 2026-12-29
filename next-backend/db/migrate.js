@@ -456,6 +456,33 @@ const MIGRATIONS = [
       `UPDATE "inventories" SET "qcStatus" = 'passed' WHERE "qcStatus" IS NULL`,
     ],
   },
+  {
+    version: '015_credit_note',
+    label: '贷项凭证（CAP-GAP-020 returns.credit_note）',
+    sqls: [
+      // 贷项凭证：退货财务确认时按原销售行项目精确反冲收入、销项税与成本
+      `CREATE TABLE IF NOT EXISTS "creditnotes" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "number" VARCHAR(64),
+        "sale" VARCHAR(64),
+        "return" VARCHAR(64),
+        "client" VARCHAR(64),
+        "items" JSONB NOT NULL DEFAULT '[]',
+        "totalAmount" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "taxAmount" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "costAmount" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'issued',
+        "date" TIMESTAMPTZ,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_creditnotes_tenant"
+       ON "creditnotes" ("tenant_id", "status", "date" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================
