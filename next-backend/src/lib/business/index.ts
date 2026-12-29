@@ -98,6 +98,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     stockAlert: product.stockAlert,
     bulkCreate: product.bulkCreate,
     replenish: product.replenish,
+    'replenish-net': product.replenishNet,
     'replenish-convert': product.replenishConvert,
   },
   pricing: {

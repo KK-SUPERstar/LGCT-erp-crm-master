@@ -12,9 +12,11 @@ import { Package, ShoppingCart } from 'lucide-react';
 interface Suggestion {
   product: string; name: string; barcode: string; supplier: string | null;
   stock: number; minStock: number; maxStock: number; moq: number; packSize: number; suggestedQty: number;
+  salesDemand?: number; reserved?: number; netDemand?: number;
 }
 
 export default function ReplenishPage() {
+  const [mode, setMode] = useState<'minmax' | 'net'>('minmax');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [supplier, setSupplier] = useState('');
@@ -23,7 +25,7 @@ export default function ReplenishPage() {
 
   const load = async () => {
     try {
-      const res = await http.get('product/replenish');
+      const res = await http.get(mode === 'net' ? 'product/replenish-net' : 'product/replenish');
       setSuggestions(res.data?.result || []);
     } catch { /* ignore */ }
   };
@@ -34,7 +36,7 @@ export default function ReplenishPage() {
       .then((r) => setSuppliers(r.data?.result || []))
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mode]);
 
   const toggle = (product: string, qty: number) => {
     setSelected((s) => {
@@ -68,9 +70,30 @@ export default function ReplenishPage() {
   };
 
   return (
-    <PageShell title="补货建议" subtitle="低库存商品按 min/max/MOQ/包装倍数计算建议补货量，一键转采购单（CAP-GAP-013）">
-      <SectionCard title="补货策略建议" hint="可用 ≤ 安全库存（minStock）触发；建议量 = 目标库存（maxStock）− 可用，按包装倍数取整、≥ 最小起订量">
-        <div className="mb-4 flex flex-wrap items-end gap-3">
+    <PageShell title="补货建议" subtitle="min/max 阈值或按需净需求（未满足销售需求 + 活跃预留 − 可用），一键转采购单（CAP-GAP-013/014）">
+      <SectionCard
+        title="补货策略建议"
+        hint={mode === 'minmax'
+          ? '可用 ≤ 安全库存（minStock）触发；建议量 = 目标库存（maxStock）− 可用，按包装倍数取整、≥ 最小起订量'
+          : '按需净需求 = 未满足销售需求 + 活跃预留 − 可用库存；净需求 > 0 生成补货建议'}
+      >
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="flex rounded-control border border-line p-0.5">
+            <button
+              type="button"
+              onClick={() => setMode('minmax')}
+              className={`h-8 rounded px-3 text-cn-sm ${mode === 'minmax' ? 'bg-primary text-surface' : 'text-ink-2 hover:bg-raised'}`}
+            >
+              min/max 阈值
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('net')}
+              className={`h-8 rounded px-3 text-cn-sm ${mode === 'net' ? 'bg-primary text-surface' : 'text-ink-2 hover:bg-raised'}`}
+            >
+              按需净需求
+            </button>
+          </div>
           <div className="space-y-1.5">
             <Label>转采购供应商</Label>
             <select
@@ -103,8 +126,10 @@ export default function ReplenishPage() {
                   <Package className="h-4 w-4 text-ink-3" strokeWidth={1.5} />
                   <span className="font-medium text-ink">{s.name}</span>
                   <span className="text-cn-xs text-ink-3">
-                    可用 {s.stock} · 安全 {s.minStock}{s.maxStock > 0 ? ` · 目标 ${s.maxStock}` : ''}
-                    {s.packSize > 0 ? ` · 倍数 ${s.packSize}` : ''}{s.moq > 0 ? ` · MOQ ${s.moq}` : ''}
+                    {mode === 'net'
+                      ? <>可用 {s.stock} · 销售需求 {s.salesDemand ?? 0} · 预留 {s.reserved ?? 0} · 净需求 {s.netDemand}</>
+                      : <>可用 {s.stock} · 安全 {s.minStock}{s.maxStock > 0 ? ` · 目标 ${s.maxStock}` : ''}
+                        {s.packSize > 0 ? ` · 倍数 ${s.packSize}` : ''}{s.moq > 0 ? ` · MOQ ${s.moq}` : ''}</>}
                   </span>
                 </div>
                 <div className="flex items-center gap-3">
@@ -114,7 +139,7 @@ export default function ReplenishPage() {
               </div>
             );
           })}
-          {!suggestions.length && <p className="py-6 text-center text-cn-sm text-ink-3">暂无低库存商品</p>}
+          {!suggestions.length && <p className="py-6 text-center text-cn-sm text-ink-3">{mode === 'net' ? '暂无可按需补货的商品' : '暂无低库存商品'}</p>}
         </div>
       </SectionCard>
     </PageShell>

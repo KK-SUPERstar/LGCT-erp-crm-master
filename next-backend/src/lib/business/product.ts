@@ -316,6 +316,62 @@ export async function replenish(ctx: Ctx): Promise<NextResponse> {
   return ok(out, '补货建议获取成功');
 }
 
+/** 按需补货建议（CAP-GAP-014 inventory.on_demand_replenish）：
+ *  净需求 = 未满足销售需求（未出库确认销售单明细聚合）+ 活跃预留 − 可用库存；
+ *  净需求 > 0 时按包装倍数/MOQ 生成补货建议。 */
+export async function replenishNet(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const candidates = await query(
+    `SELECT DISTINCT p.* FROM "products" p
+     WHERE p."removed" = false AND p."tenant_id" = $1
+       AND (
+         EXISTS (SELECT 1 FROM "sales" s, jsonb_array_elements(s."items") AS it
+                 WHERE s."removed" = false AND s."tenant_id" = $1 AND s."status" = 'confirmed'
+                   AND COALESCE(s."deliveryStatus",'pending') <> 'confirmed'
+                   AND it ->> 'product' = p."_id")
+         OR EXISTS (SELECT 1 FROM "reservations" r
+                    WHERE r."removed" = false AND r."tenant_id" = $1 AND r."product" = p."_id")
+       )`,
+    [tenant]
+  );
+  const txLike = { query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any;
+  const out = [];
+  for (const p of candidates) {
+    const demandRow = await txLike.query(
+      `SELECT COALESCE(SUM((it ->> 'quantity')::numeric(18,4)),0) AS demand
+       FROM "sales" s, jsonb_array_elements(s."items") AS it
+       WHERE s."removed" = false AND s."tenant_id" = $1 AND s."status" = 'confirmed'
+         AND COALESCE(s."deliveryStatus",'pending') <> 'confirmed'
+         AND it ->> 'product' = $2`,
+      [tenant, p._id]
+    );
+    const salesDemand = round4(Number(demandRow.rows[0]?.demand) || 0);
+    const resRow = await txLike.query(
+      `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved FROM "reservations"
+       WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+      [tenant, p._id, warehouse]
+    );
+    const reserved = round4(Number(resRow.rows[0]?.reserved) || 0);
+    const available = await availableQty(txLike, tenant, p._id, warehouse);
+    const netDemand = round4(salesDemand + reserved - available);
+    if (netDemand <= 0) continue;
+    // 按需建议量 = 净需求按包装倍数取整、≥ MOQ
+    let suggested = netDemand;
+    const pack = Number(p.packSize) || 0;
+    if (pack > 0) suggested = Math.ceil(suggested / pack - 1e-9) * pack;
+    const moqv = Number(p.moq) || 0;
+    if (moqv > 0 && suggested < moqv) suggested = moqv;
+    out.push({
+      product: p._id, name: p.name, barcode: p.barcode || '', supplier: p.supplier || null,
+      stock: round4(available), salesDemand, reserved, netDemand, suggestedQty: suggested,
+      minStock: Number(p.minStock) || 0, maxStock: Number(p.maxStock) || 0,
+      moq: Number(p.moq) || 0, packSize: Number(p.packSize) || 0,
+    });
+  }
+  return ok(out, '按需补货建议获取成功');
+}
+
 /** 补货建议转采购单（CAP-GAP-013）：POST {supplier, warehouse?, items:[{product, quantity}]}。 */
 export async function replenishConvert(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
