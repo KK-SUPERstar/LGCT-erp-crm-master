@@ -272,3 +272,71 @@ export async function fefo(ctx: Ctx): Promise<NextResponse> {
   }
   return ok({ plan, requested: quantity, totalAvailable: round4(totalAvailable) }, 'FEFO 拣货计划生成成功');
 }
+
+/** FIFO 拣货计划（CAP-GAP-005 allocation.pick_fifo）：按入库日期先进先出选批。 */
+export async function fifo(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const product = String(ctx.req.nextUrl.searchParams.get('product') || '');
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const quantity = round4(Number(ctx.req.nextUrl.searchParams.get('quantity') || 0));
+  if (!product) return fail('请选择商品', 400);
+  if (!quantity || quantity <= 0) return fail('拣货数量必须大于 0', 400);
+
+  // 按入库日期 ASC（先进先出）；批次成本表 remaining 汇总
+  const batchRows = await query(
+    `SELECT "batch", "date", COALESCE(SUM("remaining"),0)::numeric(18,4) AS quantity
+     FROM "batchcosts"
+     WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3
+       AND "remaining" > 0
+     GROUP BY "batch", "date"
+     ORDER BY "date" ASC`,
+    [tenant, product, warehouse]
+  );
+  const totalAvailable = batchRows.reduce((s: number, r: any) => s + Number(r.quantity), 0);
+  if (totalAvailable < quantity) {
+    return fail(`FIFO 批次库存不足：可用 ${totalAvailable}，需要 ${quantity}`, 400);
+  }
+  const plan = [];
+  let remaining = quantity;
+  for (const r of batchRows) {
+    if (remaining <= 0) break;
+    const qty = Number(r.quantity) || 0;
+    if (qty <= 0) continue;
+    const take = Math.min(qty, remaining);
+    plan.push({ batch: r.batch || '(无批次)', date: r.date, quantity: take });
+    remaining = round4(remaining - take);
+  }
+  return ok({ plan, requested: quantity, totalAvailable: round4(totalAvailable) }, 'FIFO 拣货计划生成成功');
+}
+
+/**
+ * 出库按 FIFO 扣减批次成本（CAP-GAP-005）：按入库日期扣减 batchcosts.remaining，
+ * 返回实际扣减的批次计划；不足抛 400。调用方负责整体事务。
+ */
+export async function consumeBatchInTx(tx: any, tenant: string, product: string, warehouse: string, quantity: number): Promise<any[]> {
+  if (quantity <= 0) return [];
+  const rows = await tx.query(
+    `SELECT * FROM "batchcosts"
+     WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3 AND "remaining" > 0
+     ORDER BY "date" ASC`,
+    [tenant, product, warehouse]
+  );
+  const plan: any[] = [];
+  let remaining = round4(quantity);
+  for (const r of rows.rows) {
+    if (remaining <= 0) break;
+    const qty = Number(r.remaining) || 0;
+    if (qty <= 0) continue;
+    const take = Math.min(qty, remaining);
+    await tx.query(
+      `UPDATE "batchcosts" SET "remaining" = "remaining" - $2, "updated" = now() WHERE "_id" = $1`,
+      [r._id, take]
+    );
+    plan.push({ batch: r.batch || '(无批次)', quantity: take, unitCost: Number(r.unitCost) });
+    remaining = round4(remaining - take);
+  }
+  if (round4(remaining) > 0) {
+    throw Object.assign(new Error(`FIFO 批次库存不足，无法扣减：还差 ${remaining}`), { status: 400 });
+  }
+  return plan;
+}

@@ -13,6 +13,7 @@ import { resolveTenant } from '@/lib/db/tenant';
 import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { availableQty } from './inventory';
 import { consumeInTx } from './reservation';
+import { consumeBatchInTx } from './inventory';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
 
@@ -125,6 +126,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       // 预留消耗（CAP-GAP-001 allocation.allocate）：出库前先消耗对应预留（FIFO 扣减）
       for (const rv of (body.reservations || []) as any[]) {
         await consumeInTx(tx, tenant, String(rv.product || ''), String(rv.warehouse || saleWh), Number(rv.quantity) || 0);
+      }
+
+      // FIFO 批次扣减（CAP-GAP-005 allocation.pick_fifo）：出库按入库日期扣减批次成本
+      for (const p of prepared) {
+        if (body.fifoPick) {
+          await consumeBatchInTx(tx, tenant, p.productId, saleWh, Number(p.quantity) || 0);
+        }
       }
 
       for (const p of prepared) {

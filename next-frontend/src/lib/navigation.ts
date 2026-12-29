@@ -159,6 +159,7 @@ export const NAV_ITEMS: NavItem[] = [
       { title: '库存盘点', href: '/inventory/sheet' },
       { title: '库存预留', href: '/inventory/reservations' },
       { title: '效期拣货', href: '/inventory/fefo' },
+      { title: '批次拣货', href: '/inventory/fifo' },
       { title: '仓库管理', href: '/warehouse' },
     ],
   },

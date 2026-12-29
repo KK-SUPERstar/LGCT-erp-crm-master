@@ -282,6 +282,32 @@ const MIGRATIONS = [
        ON "inventories" ("tenant_id", "product", "warehouse", "expiryDate")`,
     ],
   },
+  {
+    version: '008_batch_fifo_cost',
+    label: '库存批次成本表 + FIFO 批次拣货（CAP-GAP-005 allocation.pick_fifo）',
+    sqls: [
+      // 入库批次成本表：记录每批次的入库成本快照（出库按 FIFO 扣减批次时结转成本）
+      `CREATE TABLE IF NOT EXISTS "batchcosts" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "product" VARCHAR(64),
+        "warehouse" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "batch" VARCHAR(64),
+        "unitCost" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "quantity" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "remaining" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "sourceType" VARCHAR(64),
+        "sourceId" VARCHAR(64),
+        "date" TIMESTAMPTZ,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_batchcosts_fifo"
+       ON "batchcosts" ("tenant_id", "product", "warehouse", "date")`,
+    ],
+  },
 ];
 
 /* ============================================================

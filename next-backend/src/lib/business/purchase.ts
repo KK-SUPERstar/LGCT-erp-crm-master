@@ -289,6 +289,13 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
            VALUES ($1,false,$2,$3,$4,'in',$5,$6,'purchase',$7,$8,$9,$10,$11,now(),now())`,
           [genId(), tenant, ctx.admin._id, it.product, qty, wh, id, row.number, Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `采购入库单:${id}`]
         );
+        // 批次成本入账（CAP-GAP-005）：每明细行一个批次，FIFO 扣减依据
+        await tx.query(
+          `INSERT INTO "batchcosts"
+             ("_id","removed","tenant_id","product","warehouse","batch","unitCost","quantity","remaining","sourceType","sourceId","date","createdBy","updated","created")
+             VALUES ($1,false,$2,$3,$4,$5,$6,$7,$7,'purchase',$8,$9,$10,now(),now())`,
+          [genId(), tenant, it.product, wh, `采购-${id}-${it.product.slice(-6)}`, Number(it.costPrice) || 0, qty, id, row.date ? new Date(row.date) : new Date(), ctx.admin._id]
+        );
       }
 
       await tx.query(
