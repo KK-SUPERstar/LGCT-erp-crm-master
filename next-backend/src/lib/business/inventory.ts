@@ -343,6 +343,45 @@ export async function fifo(ctx: Ctx): Promise<NextResponse> {
   return ok({ plan, requested: quantity, totalAvailable: round4(totalAvailable) }, 'FIFO 拣货计划生成成功');
 }
 
+/** 按批次优先级拣货计划（CAP-GAP-003 allocation.pick_by_batch_priority）：
+ *  批次优先级（priority 数值大优先）→ 批次状态（仅 available 可用批次）→ 效期 ASC → 入库日期 ASC。 */
+export async function batchPick(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const product = String(ctx.req.nextUrl.searchParams.get('product') || '');
+  const warehouse = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
+  const quantity = round4(Number(ctx.req.nextUrl.searchParams.get('quantity') || 0));
+  if (!product) return fail('请选择商品', 400);
+  if (!quantity || quantity <= 0) return fail('拣货数量必须大于 0', 400);
+
+  // 仅可用状态批次（available）参与；按优先级降序 → 效期升序 → 入库日期升序
+  const batchRows = await query(
+    `SELECT i."batch", i."expiryDate", i."date", i."priority", i."batchStatus",
+            COALESCE(SUM(i."quantity"),0)::numeric(18,4) AS quantity
+     FROM "inventories" i
+     WHERE i."removed" = false AND i."tenant_id" = $1 AND i."product" = $2 AND i."warehouse" = $3
+       AND COALESCE(i."batchStatus",'available') = 'available'
+       AND (i."expiryDate" IS NULL OR i."expiryDate" > now())
+     GROUP BY i."batch", i."expiryDate", i."date", i."priority", i."batchStatus"
+     ORDER BY i."priority" DESC, i."expiryDate" ASC NULLS LAST, i."date" ASC`,
+    [tenant, product, warehouse]
+  );
+  const totalAvailable = batchRows.reduce((s: number, r: any) => s + Number(r.quantity), 0);
+  if (totalAvailable < quantity) {
+    return fail(`可用批次库存不足：可用 ${totalAvailable}，需要 ${quantity}（非 available 状态批次不参与）`, 400);
+  }
+  const plan = [];
+  let remaining = quantity;
+  for (const r of batchRows) {
+    if (remaining <= 0) break;
+    const qty = Number(r.quantity) || 0;
+    if (qty <= 0) continue;
+    const take = Math.min(qty, remaining);
+    plan.push({ batch: r.batch || '(无批次)', expiryDate: r.expiryDate, date: r.date, priority: Number(r.priority) || 0, batchStatus: r.batchStatus, quantity: take });
+    remaining = round4(remaining - take);
+  }
+  return ok({ plan, requested: quantity, totalAvailable: round4(totalAvailable) }, '按批次优先级拣货计划生成成功');
+}
+
 /**
  * 出库按 FIFO 扣减批次成本（CAP-GAP-005）：按入库日期扣减 batchcosts.remaining，
  * 返回实际扣减的批次计划；不足抛 400。调用方负责整体事务。

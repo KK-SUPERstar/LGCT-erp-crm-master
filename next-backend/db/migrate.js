@@ -511,6 +511,18 @@ const MIGRATIONS = [
        ON "creditapprovals" ("tenant_id", "status", "created" DESC)`,
     ],
   },
+  {
+    version: '017_batch_priority',
+    label: '批次优先级与状态（CAP-GAP-003 allocation.pick_by_batch_priority）',
+    sqls: [
+      // 批次优先级（数值越大越优先）与批次状态（available 可用 / blocked 冻结 / superseded 作废）
+      `ALTER TABLE "inventories" ADD COLUMN IF NOT EXISTS "priority" INTEGER DEFAULT 0`,
+      `ALTER TABLE "inventories" ADD COLUMN IF NOT EXISTS "batchStatus" VARCHAR(16) DEFAULT 'available'`,
+      `UPDATE "inventories" SET "batchStatus" = 'available' WHERE "batchStatus" IS NULL`,
+      `CREATE INDEX IF NOT EXISTS "idx_inventories_batch_priority"
+       ON "inventories" ("tenant_id", "product", "warehouse", "priority" DESC, "batchStatus")`,
+    ],
+  },
 ];
 
 /* ============================================================
