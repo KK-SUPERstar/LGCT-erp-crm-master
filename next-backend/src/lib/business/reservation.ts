@@ -214,7 +214,8 @@ export async function consumeInTx(tx: any, tenant: string, product: string, ware
   return { consumed, released };
 }
 
-/** 软预留确认转硬（CAP-GAP-010 allocation.reserve_soft）：软预留 → 硬预留（去掉 TTL，长期占用）。 */
+/** 软预留确认转硬（CAP-GAP-010 allocation.reserve_soft + CAP-GAP-002 allocation.harden_reservation）：
+ *  软预留 → 硬预留（去掉 TTL，长期占用）；转硬前校验库存充足（可用 − 其他活跃预留 ≥ 本预留数量）。 */
 export async function convert(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
@@ -228,6 +229,30 @@ export async function convert(ctx: Ctx): Promise<NextResponse> {
       const row = r.rows[0];
       if (!row) throw Object.assign(new Error('未找到该预留或已释放'), { status: 404 });
       if (row.type !== 'soft') throw Object.assign(new Error('仅软预留可转硬预留'), { status: 400 });
+      // 库存充足校验（CAP-GAP-002 allocation.harden_reservation）：转硬前校验可用量
+      // （聚合可用 − 本预留之外的其他活跃预留）≥ 本预留数量，否则拒绝
+      const availRow = await tx.query(
+        `SELECT COALESCE(SUM(CASE WHEN i."type" = 'in' THEN i.quantity ELSE -i.quantity END),0)::numeric(18,4) AS available
+         FROM "inventories" i
+         WHERE i."removed" = false AND i."tenant_id" = $1 AND i."product" = $2 AND i."warehouse" = $3
+           AND (i."qcStatus" IS NULL OR i."qcStatus" = 'passed')`,
+        [tenant, row.product, row.warehouse]
+      );
+      const available = Number(availRow.rows[0]?.available) || 0;
+      const othersRow = await tx.query(
+        `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved
+         FROM "reservations"
+         WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3 AND "_id" <> $4`,
+        [tenant, row.product, row.warehouse, id]
+      );
+      const othersReserved = Number(othersRow.rows[0]?.reserved) || 0;
+      const free = round4(available - othersReserved);
+      if (free < Number(row.quantity) - 0.0001) {
+        throw Object.assign(
+          new Error(`库存不足，无法转硬预留：可用 ${free}，本预留 ${row.quantity}（商品 ${row.product}，仓 ${row.warehouse}）`),
+          { status: 400 }
+        );
+      }
       await tx.query(
         `UPDATE "reservations" SET "type" = 'hard', "expiresAt" = NULL, "updated" = now() WHERE "_id" = $1`,
         [id]
