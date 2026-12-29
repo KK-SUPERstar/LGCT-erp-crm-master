@@ -98,8 +98,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       await tx.query(
         `INSERT INTO "purchases"
          ("_id","removed","tenant_id","number","createdBy","supplier","date","items","totalAmount","paidAmount","returnedAmount","payments","payableStatus","status","auditStatus","expectedDate","leadDays","note","currency","exchangeRate","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,0,0,'[]'::jsonb,'open','pending','pending',$9,$10,$11,$12,$13,now(),now())`,
-        [purchaseId, tenant, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, expectedDateVal, leadDaysNum, note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7::jsonb,$8,0,0,'[]'::jsonb,'open',$9,'pending',$10,$11,$12,$13,$14,now(),now())`,
+        [purchaseId, tenant, number, ctx.admin._id, supplier, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount,
+         body.asRequisition ? 'requisition' : 'pending', expectedDateVal, leadDaysNum, note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]
       );
 
       const created = await tx.query(
@@ -235,6 +236,41 @@ export async function audit(ctx: Ctx): Promise<NextResponse> {
     });
   } catch (err: any) {
     return fail(err.message || '审核失败', err.status || 500);
+  }
+}
+
+/** 采购订单下达（CAP-GAP-017 purchase.create_order）：approved → ordered 下达动作。
+ *  申请单/待审订单审核通过后，由授权人下达为采购订单（status='ordered'），收货前置。 */
+export async function place(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    return await withTransaction(async (tx) => {
+      const r = await tx.query(
+        `SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
+      const row0 = r.rows[0];
+      if (!row0) throw Object.assign(new Error('未找到该采购单'), { status: 404 });
+      if (row0.status === 'ordered') return ok(row0, '该采购单已下达，无需重复操作');
+      if (row0.status === 'received') throw Object.assign(new Error('已收货的采购单无需下达'), { status: 400 });
+      if (row0.status === 'cancelled') throw Object.assign(new Error('已作废的采购单不能下达'), { status: 400 });
+      if ((row0.auditStatus || 'pending') !== 'approved') {
+        throw Object.assign(new Error('采购单未通过审核，不能下达'), { status: 400 });
+      }
+      await tx.query(
+        `UPDATE "purchases" SET "status" = 'ordered', "orderedBy" = $2, "orderedAt" = now(), "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+        [id, ctx.admin._id, tenant]
+      );
+      const row = (await tx.query(
+        `SELECT * FROM "purchases" WHERE "_id" = $1 AND "tenant_id" = $2`,
+        [id, tenant]
+      )).rows[0];
+      return ok(row, '采购订单已下达，可执行收货入库');
+    });
+  } catch (err: any) {
+    return fail(err.message || '下达失败', err.status || 500);
   }
 }
 

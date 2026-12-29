@@ -35,6 +35,7 @@ export default function PurchaseCreatePage() {
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [expectedDate, setExpectedDate] = useState('');
   const [leadDays, setLeadDays] = useState('0');
+  const [asRequisition, setAsRequisition] = useState(false);
   const [rows, setRows] = useState<Row[]>([{ key: 1, quantity: 1, costPrice: 0 }]);
   const [saving, setSaving] = useState(false);
   const [scan, setScan] = useState('');
@@ -170,9 +171,10 @@ export default function PurchaseCreatePage() {
         supplier, items, note, date: new Date().toISOString(), currency, warehouse,
         expectedDate: expectedDate || undefined,
         leadDays: leadDays ? Number(leadDays) : undefined,
+        asRequisition: asRequisition || undefined,
       });
       localStorage.removeItem(DRAFT_KEY);
-      toast.success('采购单已创建，待审核通过后收货入库');
+      toast.success(asRequisition ? '采购申请已创建，待审核通过后下达采购订单' : '采购单已创建，待审核通过后收货入库');
       router.push('/purchase/orders');
     } catch (e: any) {
       toast.error(e?.message || '创建失败');
@@ -336,6 +338,21 @@ export default function PurchaseCreatePage() {
                 <Label>提前期（天）</Label>
                 <Input type="number" min={0} step={1} value={leadDays} onChange={(e) => setLeadDays(e.target.value)} className="h-9 w-24 text-cn-sm" />
               </div>
+            </div>
+          </SectionCard>
+
+          <SectionCard title="单据类型" hint="采购申请：建单后走申请→审批→下达流程，审核通过后需下达为采购订单方可收货；普通采购单：审核通过后直接收货">
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="as-requisition"
+                checked={asRequisition}
+                onChange={(e) => setAsRequisition(e.target.checked)}
+                className="h-4 w-4 rounded border-line accent-ink"
+              />
+              <Label htmlFor="as-requisition" className="text-cn-sm text-ink-2">
+                创建为采购申请（申请 → 审批 → 下达订单）
+              </Label>
             </div>
           </SectionCard>
 

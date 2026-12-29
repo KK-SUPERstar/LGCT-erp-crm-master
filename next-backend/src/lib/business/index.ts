@@ -52,6 +52,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     create: purchase.create,
     delete: purchase.remove,
     audit: purchase.audit,
+    place: purchase.place,
     receive: purchase.receive,
     payables: purchase.payables,
     ledger: purchase.ledger,

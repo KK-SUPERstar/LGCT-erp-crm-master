@@ -124,6 +124,20 @@ export default function PurchaseOrdersPage() {
     }
   };
 
+  const handlePlace = async (id: string) => {
+    if (busy) return;
+    setBusy(id);
+    try {
+      await http.patch(`purchase/place/${id}`);
+      toast.success('采购订单已下达，可执行收货入库');
+      load(pagination.page);
+    } catch (e: any) {
+      toast.error(e?.message || '下达失败');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleDelete = async (id: string) => {
     if (busy) return;
     if (!window.confirm('删除该采购单？收货与库存记录会一并受影响。')) return;
@@ -185,7 +199,7 @@ export default function PurchaseOrdersPage() {
       className: 'text-right',
       render: (r) => (
         <div className="flex justify-end gap-1">
-          {(r.auditStatus || 'pending') === 'pending' && r.status === 'pending' && (
+          {(r.auditStatus || 'pending') === 'pending' && ['pending', 'requisition'].includes(r.status || 'pending') && (
             <>
               <ActionLink tone="primary" disabled={busy === r._id} onClick={() => handleAudit(r._id, 'approved')}>
                 审核通过
@@ -195,7 +209,12 @@ export default function PurchaseOrdersPage() {
               </ActionLink>
             </>
           )}
-          {r.status === 'pending' && (r.auditStatus || 'pending') === 'approved' && (
+          {(r.auditStatus || 'pending') === 'approved' && ['pending', 'requisition'].includes(r.status || 'pending') && (
+            <ActionLink tone="primary" disabled={busy === r._id} onClick={() => handlePlace(r._id)}>
+              下达订单
+            </ActionLink>
+          )}
+          {(r.auditStatus || 'pending') === 'approved' && ['pending', 'ordered'].includes(r.status || 'pending') && (
             <ActionLink tone="primary" disabled={busy === r._id} onClick={() => handleReceive(r._id)}>
               确认收货
             </ActionLink>

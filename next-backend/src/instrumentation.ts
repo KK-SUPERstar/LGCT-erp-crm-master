@@ -30,6 +30,7 @@ const REQUIRED_MIGRATIONS = [
   '018_demand_priority',
   '019_min_max_replenish',
   '020_reorder_point',
+  '021_purchase_order',
 ];
 
 async function assertSchemaReady(): Promise<void> {

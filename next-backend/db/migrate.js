@@ -570,6 +570,15 @@ const MIGRATIONS = [
       `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "safetyStock" NUMERIC(18,4) DEFAULT 0`,
     ],
   },
+  {
+    version: '021_purchase_order',
+    label: '采购申请/订单拆分与下达（CAP-GAP-017 purchase.create_order）',
+    sqls: [
+      // 采购订单下达留痕：下达人/下达时间（approved → ordered 下达动作）
+      `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "orderedBy" VARCHAR(64)`,
+      `ALTER TABLE "purchases" ADD COLUMN IF NOT EXISTS "orderedAt" TIMESTAMPTZ`,
+    ],
+  },
 ];
 
 /* ============================================================

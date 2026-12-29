@@ -90,6 +90,7 @@ const SALES_WRITES = new Set([
 const WAREHOUSE_WRITES = new Set([
   'purchase/create',
   'purchase/receive',
+  'purchase/place',
   'sale/delivery',
 ]);
 
