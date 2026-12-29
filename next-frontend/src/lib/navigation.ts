@@ -65,6 +65,7 @@ export const NAV_ITEMS: NavItem[] = [
           { title: '付款', href: '/payment-out' },
           { title: '费用', href: '/expense' },
           { title: '其他收入', href: '/other-income' },
+          { title: '供应商发票', href: '/supplier-invoice' },
           { title: '财务搜索', href: '/finance/search' },
         ],
       },

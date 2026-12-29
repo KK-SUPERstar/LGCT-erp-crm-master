@@ -339,6 +339,34 @@ const MIGRATIONS = [
       `UPDATE "clients" SET "creditLimit" = 0 WHERE "creditLimit" IS NULL`,
     ],
   },
+  {
+    version: '011_supplier_invoice',
+    label: '供应商发票与三单匹配（CAP-GAP-012 finance.match_bill）',
+    sqls: [
+      // 供应商发票模型：三单匹配（采购订单/收货单/发票）输入，容差校验后生成应付或差异挂起
+      `CREATE TABLE IF NOT EXISTS "supplierinvoices" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "supplier" VARCHAR(64),
+        "purchase" VARCHAR(64),
+        "number" VARCHAR(64),
+        "items" JSONB NOT NULL DEFAULT '[]',
+        "totalAmount" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "currency" VARCHAR(8),
+        "exchangeRate" NUMERIC(18,6) DEFAULT 1,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'pending',
+        "matchResult" JSONB,
+        "payableId" VARCHAR(64),
+        "date" TIMESTAMPTZ,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_supplierinvoices_tenant"
+       ON "supplierinvoices" ("tenant_id", "status", "date" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

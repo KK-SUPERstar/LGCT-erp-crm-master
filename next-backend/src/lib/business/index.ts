@@ -23,6 +23,7 @@ import * as approval from './approval';
 import * as client from './client';
 import * as supplier from './supplier';
 import * as reservation from './reservation';
+import * as match from './match';
 
 type Handler = (ctx: Ctx) => Promise<NextResponse>;
 
@@ -122,6 +123,11 @@ const MAP: Record<string, Record<string, Handler>> = {
   },
   supplier: {
     delete: supplier.remove,
+  },
+  supplierinvoice: {
+    create: match.createInvoice,
+    list: match.list,
+    match: match.match,
   },
 };
 

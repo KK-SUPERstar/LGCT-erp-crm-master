@@ -20,6 +20,7 @@ const REQUIRED_MIGRATIONS = [
   '008_batch_fifo_cost',
   '009_reservation_audit',
   '010_credit_limit',
+  '011_supplier_invoice',
 ];
 
 async function assertSchemaReady(): Promise<void> {
