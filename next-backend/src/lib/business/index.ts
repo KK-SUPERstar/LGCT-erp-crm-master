@@ -28,6 +28,7 @@ import * as ncr from './ncr';
 import * as inspection from './inspection';
 import * as creditnote from './creditnote';
 import * as creditapproval from './creditapproval';
+import * as allocation from './allocation';
 
 type Handler = (ctx: Ctx) => Promise<NextResponse>;
 
@@ -44,6 +45,8 @@ const MAP: Record<string, Record<string, Handler>> = {
     receivable: sale.receivable,
     settlements: sale.settlements,
     delivery: sale.delivery,
+    allocate: allocation.allocate,
+    allocations: allocation.allocations,
   },
   purchase: {
     create: purchase.create,

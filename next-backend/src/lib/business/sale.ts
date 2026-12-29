@@ -200,9 +200,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       }
       await tx.query(
         `INSERT INTO "sales"
-         ("_id","removed","tenant_id","number","createdBy","client","date","dueDate","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","currency","exchangeRate","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,0,'unpaid','[]'::jsonb,$12,$13,$14,'open',0,'confirmed',$15,'pending','pending',$16,$17,now(),now())`,
-        [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), dueDate, JSON.stringify(itemsJson),
+         ("_id","removed","tenant_id","number","createdBy","client","date","dueDate","priority","items","totalAmount","totalCost","grossProfit","paidAmount","paymentStatus","payments","receivableStatus","receivableConfirmedBy","receivableConfirmedAt","settlementStatus","returnDeducted","status","note","deliveryStatus","priceAuditStatus","currency","exchangeRate","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,0,'unpaid','[]'::jsonb,$13,$14,$15,'open',0,'confirmed',$16,'pending','pending',$17,$18,now(),now())`,
+        [saleId, tenant, number, ctx.admin._id, client, date ? new Date(date) : new Date(), dueDate, Math.max(0, Number(body.priority) || 0), JSON.stringify(itemsJson),
          totalAmount, totalCost, centsToNumber(totalAmountCents - totalCostCents), receivableStatus,
          autoConfirm ? ctx.admin._id : null, autoConfirm ? new Date() : null,
          note?.trim() || null, docCurrency.currency, docCurrency.exchangeRate]

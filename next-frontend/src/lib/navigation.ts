@@ -102,6 +102,7 @@ export const NAV_ITEMS: NavItem[] = [
         children: [
           { title: '销售单', href: '/sale' },
           { title: '销售退货单', href: '/sale-return' },
+          { title: '需求优先级分配', href: '/sale/allocate' },
         ],
       },
       {

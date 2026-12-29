@@ -523,6 +523,34 @@ const MIGRATIONS = [
        ON "inventories" ("tenant_id", "product", "warehouse", "priority" DESC, "batchStatus")`,
     ],
   },
+  {
+    version: '018_demand_priority',
+    label: '需求优先级与分配决策（CAP-GAP-006 allocation.prioritize_demand）',
+    sqls: [
+      // 销售需求优先级（数值大优先），库存分配按优先级排序
+      `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "priority" INTEGER DEFAULT 0`,
+      // 分配决策记录：库存按需求优先级分配时逐单记录决策（allocated/partial/skipped）
+      `CREATE TABLE IF NOT EXISTS "saleallocations" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "sale" VARCHAR(64),
+        "saleNumber" VARCHAR(64),
+        "client" VARCHAR(64),
+        "product" VARCHAR(64),
+        "warehouse" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "quantity" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "priority" INTEGER NOT NULL DEFAULT 0,
+        "decision" VARCHAR(16) NOT NULL DEFAULT 'skipped',
+        "dueDate" TIMESTAMPTZ,
+        "allocatedBy" VARCHAR(64),
+        "allocatedAt" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_saleallocations_tenant"
+       ON "saleallocations" ("tenant_id", "product", "warehouse", "priority" DESC, "allocatedAt" DESC)`,
+    ],
+  },
 ];
 
 /* ============================================================

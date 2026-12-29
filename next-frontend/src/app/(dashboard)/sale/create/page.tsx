@@ -126,6 +126,7 @@ export default function SaleCreatePage() {
   const [reserveStock, setReserveStock] = useState(false);
   const [creditApproved, setCreditApproved] = useState(false);
   const [creditApprovalReason, setCreditApprovalReason] = useState('');
+  const [priority, setPriority] = useState('0');
   const [saving, setSaving] = useState(false);
   const operator = useAuthStore((s) => s.current?.name) || '当前账号';
 
@@ -253,6 +254,7 @@ export default function SaleCreatePage() {
         client, items, note, warehouse, reserveStock: reserveStock || undefined,
         creditApproved: creditApproved || undefined,
         creditApprovalReason: creditApprovalReason.trim() || undefined,
+        priority: Number(priority) || 0,
         date: date ? new Date(date).toISOString() : new Date().toISOString(),
       });
       toast.success('销售单创建成功，提交财务审核');
@@ -348,6 +350,16 @@ export default function SaleCreatePage() {
                   />
                 </div>
               )}
+              <div className="space-y-2 sm:col-span-2">
+                <Label className="mb-1.5 block text-cn-xs text-ink-2">需求优先级（数值大优先分配）</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value)}
+                  className="h-9 num"
+                />
+              </div>
               <div className="space-y-2 sm:col-span-2">
                 <Label className="text-cn-sm text-ink-2">客户联系人</Label>
                 <div className="flex h-9 items-center rounded-control border border-line bg-raised px-3 text-cn-sm text-ink-3">
