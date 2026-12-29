@@ -212,6 +212,39 @@ const MIGRATIONS = [
       `ALTER TABLE "paymentouts" ADD COLUMN IF NOT EXISTS "exchangeRate" NUMERIC(18,6) DEFAULT 1`,
     ],
   },
+  {
+    version: '005_multi_warehouse',
+    label: '多仓地基：warehouses 表 + inventories.warehouse + products.defaultWarehouse',
+    sqls: [
+      // 仓库表（含 tenant_id；每租户默认仓回填）
+      `CREATE TABLE IF NOT EXISTS "warehouses" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "removed" BOOLEAN DEFAULT false,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'default',
+        "name" VARCHAR(512),
+        "code" VARCHAR(64),
+        "isDefault" BOOLEAN DEFAULT false,
+        "createdBy" VARCHAR(64),
+        "updated" TIMESTAMPTZ,
+        "created" TIMESTAMPTZ
+      )`,
+      `INSERT INTO "warehouses" ("_id","tenant_id","name","isDefault","created","updated")
+       SELECT 'wh_default_' || t.tenant_id, t.tenant_id, '默认仓库', true, now(), now()
+       FROM (SELECT DISTINCT tenant_id FROM "products" WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+       ON CONFLICT ("_id") DO NOTHING`,
+      `INSERT INTO "warehouses" ("_id","tenant_id","name","isDefault","created","updated")
+       VALUES ('wh_default_default','default','默认仓库',true,now(),now())
+       ON CONFLICT ("_id") DO NOTHING`,
+      // 库存流水带仓维度（缺省 'default'，保持默认仓旧行为）
+      `ALTER TABLE "inventories" ADD COLUMN IF NOT EXISTS "warehouse" VARCHAR(64) NOT NULL DEFAULT 'default'`,
+      `CREATE INDEX IF NOT EXISTS "idx_inventories_warehouse"
+       ON "inventories" ("tenant_id","product","warehouse","date" DESC)`,
+      // 商品默认仓（兼容回填：存量库存一律视为默认仓）
+      `ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "defaultWarehouse" VARCHAR(64) NOT NULL DEFAULT 'default'`,
+      `UPDATE "products" SET "defaultWarehouse" = 'default' WHERE "defaultWarehouse" IS NULL OR "defaultWarehouse" = ''`,
+      `UPDATE "inventories" SET "warehouse" = 'default' WHERE "warehouse" IS NULL OR "warehouse" = ''`,
+    ],
+  },
 ];
 
 /* ============================================================

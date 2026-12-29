@@ -4,20 +4,32 @@
  * 多租户：商品与库存流水均限定在当前租户。
  */
 import { NextResponse } from 'next/server';
-import { queryOne, execute, withTransaction } from '@/lib/db/pool';
+import { queryOne, query, execute, withTransaction } from '@/lib/db/pool';
 import { resolveTenant } from '@/lib/db/tenant';
 import { genId, round2, round4 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
 
+/** 按 (商品, 仓) 聚合可用库存：入库加、出库减（默认仓与 products.stock 一致）。 */
+export async function availableQty(tx: any, tenant: string, product: string, warehouse: string): Promise<number> {
+  const r = await tx.query(
+    `SELECT COALESCE(SUM(CASE WHEN "type" = 'in' THEN quantity ELSE -quantity END),0)::numeric(18,4) AS available
+     FROM "inventories" WHERE "removed" = false AND "tenant_id" = $1 AND "product" = $2 AND "warehouse" = $3`,
+    [tenant, product, warehouse]
+  );
+  return Number(r.rows[0]?.available) || 0;
+}
+
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
-  const { product, type, quantity, unitCost, note, date } = body;
+  const { product, type, quantity, unitCost, note, date, warehouse } = body;
   if (!product || !type || !quantity) return fail('产品、类型和数量为必填项', 202);
   const qty = round4(Number(quantity));
   if (qty <= 0) return fail('数量必须大于 0', 202);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  // 仓维度：缺省 'default'，保持默认仓旧行为（products.stock 仅在默认仓变动）
+  const wh = String(warehouse || 'default').trim() || 'default';
 
   try {
     return await withTransaction(async (tx) => {
@@ -28,21 +40,32 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       if (!cur.rows.length) throw Object.assign(new Error('未找到该产品'), { status: 202 });
 
       if (type === 'in') {
-        await tx.query(
-          `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-           WHERE "_id" = $1 AND "tenant_id" = $3`,
-          [product, qty, tenant]
-        );
+        if (wh === 'default') {
+          await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+             WHERE "_id" = $1 AND "tenant_id" = $3`,
+            [product, qty, tenant]
+          );
+        } else {
+          // 非默认仓：products.stock 不变（它是默认仓合计），库存只在流水表按仓聚合
+          const whRow = await tx.query(
+            `SELECT 1 FROM "warehouses" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false LIMIT 1`,
+            [wh, tenant]
+          );
+          if (!whRow.rows.length) throw Object.assign(new Error(`仓库不存在：${wh}`), { status: 404 });
+        }
       } else if (type === 'out') {
-        // 可用库存统一口径：只认 stock（reserved 列已停用，见 bulkCreate 注释）
-        const available = round2(Number(cur.rows[0].stock) || 0);
-        if (available < qty) throw Object.assign(new Error(`可用库存不足，当前可用 ${available}`), { status: 202 });
-        const r = await tx.query(
-          `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-           WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-          [product, qty, tenant]
-        );
-        if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`库存不足，当前库存为 ${cur.rows[0].stock || 0}`), { status: 202 });
+        // 可用库存统一口径：只认按仓聚合的可用量（默认仓与 products.stock 一致，兼容旧行为）
+        const available = await availableQty(tx, tenant, product, wh);
+        if (available < qty) throw Object.assign(new Error(`可用库存不足，仓「${wh}」当前可用 ${available}，需要 ${qty}`), { status: 202 });
+        if (wh === 'default') {
+          const r = await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+             WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+            [product, qty, tenant]
+          );
+          if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`库存不足，当前库存为 ${cur.rows[0].stock || 0}`), { status: 202 });
+        }
       } else {
         throw Object.assign(new Error('无效的库存类型'), { status: 202 });
       }
@@ -50,9 +73,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const invId = genId();
       await tx.query(
         `INSERT INTO "inventories"
-         ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","unitCost","date","note","updated","created")
-         VALUES ($1,false,$2,$3,$4,$5,$6,'manual',$7,$8,$9,now(),now())`,
-        [invId, tenant, ctx.admin._id, product, type, qty, round2(unitCost), date ? new Date(date) : new Date(), note || null]
+         ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","unitCost","date","note","updated","created")
+         VALUES ($1,false,$2,$3,$4,$5,$6,$7,'manual',$8,$9,$10,now(),now())`,
+        [invId, tenant, ctx.admin._id, product, type, qty, wh, round2(unitCost), date ? new Date(date) : new Date(), note || null]
       );
       const created = await tx.query(
         `SELECT * FROM "inventories" WHERE "_id" = $1 AND "tenant_id" = $2`,
@@ -74,6 +97,8 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
   const created: string[] = [];
   const failures: { row: number; barcode: string; reason: string }[] = [];
   let autoCreatedProducts = 0;
+  /** 仓维度：批量导入行级 warehouse，缺省 'default'（保持默认仓旧行为） */
+  const whOf = (item: any) => String(item.warehouse || 'default').trim() || 'default';
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i] || {};
@@ -112,6 +137,14 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
           autoCreatedProducts++;
         }
 
+        const wh = whOf(item);
+        if (type === 'in' && wh !== 'default') {
+          const whRow = await tx.query(
+            `SELECT 1 FROM "warehouses" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false LIMIT 1`,
+            [wh, tenant]
+          );
+          if (!whRow.rows.length) throw Object.assign(new Error(`仓库不存在：${wh}`), { status: 404 });
+        }
         if (type === 'in') {
           if (item.costPrice !== undefined && item.costPrice !== '' && !Number.isNaN(Number(item.costPrice))) {
             await tx.query(
@@ -125,31 +158,31 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
               [product._id, round2(item.retailPrice), tenant]
             );
           }
-          await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-             WHERE "_id" = $1 AND "tenant_id" = $3`,
-            [product._id, qty, tenant]
-          );
+          if (wh === 'default') {
+            await tx.query(
+              `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+               WHERE "_id" = $1 AND "tenant_id" = $3`,
+              [product._id, qty, tenant]
+            );
+          }
         } else {
-          // 可用库存统一口径：只认 stock。
-          // 历史实现按 stock - reserved 判定，但 reserved 全仓只读不写（无预占/释放逻辑），
-          // 于是销售出库按 stock 判定、手工出库按 stock-reserved 判定，形成两套口径。
-          // 这里统一为 stock；reserved 列保留但已停用，待确认需要预占能力时再落地写入方。
-          const available = Number(product.stock) || 0;
-          if (available < qty) throw Object.assign(new Error(`可用库存不足，可用 ${available}，需要 ${qty}`), { status: 202 });
-          await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-             WHERE "_id" = $1 AND "tenant_id" = $3`,
-            [product._id, qty, tenant]
-          );
+          const available = await availableQty(tx, tenant, product._id, wh);
+          if (available < qty) throw Object.assign(new Error(`可用库存不足，仓「${wh}」可用 ${available}，需要 ${qty}`), { status: 202 });
+          if (wh === 'default') {
+            await tx.query(
+              `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+               WHERE "_id" = $1 AND "tenant_id" = $3`,
+              [product._id, qty, tenant]
+            );
+          }
         }
 
         const invId = genId();
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,$5,$6,'import',$7,$8,$9,now(),now())`,
-          [invId, tenant, ctx.admin._id, product._id, type, qty, item.date ? new Date(item.date) : new Date(), (item.note || '').trim() || null]
+            ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","date","note","updated","created")
+            VALUES ($1,false,$2,$3,$4,$5,$6,$7,'import',$8,$9,$10,now(),now())`,
+          [invId, tenant, ctx.admin._id, product._id, type, qty, wh, item.date ? new Date(item.date) : new Date(), (item.note || '').trim() || null]
         );
         created.push(invId);
       });
@@ -175,4 +208,28 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
       : `批量${label}成功 ${created.length} 条`,
     partial ? { partial: true } : {}
   );
+}
+
+/** 按商品与仓查询可用库存（多仓地基，B-024）。query: ?product=X&warehouse=Y；不带参数返回全量按 (商品,仓) 聚合。 */
+export async function availability(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const product = ctx.req.nextUrl.searchParams.get('product') || '';
+  const warehouse = ctx.req.nextUrl.searchParams.get('warehouse') || '';
+  const params: any[] = [tenant];
+  let where = `i."removed" = false AND i."tenant_id" = $1`;
+  if (product) { params.push(product); where += ` AND "product" = $${params.length}`; }
+  if (warehouse) { params.push(warehouse); where += ` AND "warehouse" = $${params.length}`; }
+  const rows = await query(
+    `SELECT i."product", i."warehouse",
+            COALESCE(SUM(CASE WHEN i."type" = 'in' THEN i.quantity ELSE -i.quantity END),0)::numeric(18,4) AS available,
+            p."name" AS "productName", w."name" AS "warehouseName"
+     FROM "inventories" i
+     LEFT JOIN "products" p ON p."_id" = i."product" AND p."tenant_id" = i."tenant_id"
+     LEFT JOIN "warehouses" w ON w."_id" = i."warehouse" AND w."tenant_id" = i."tenant_id"
+     WHERE ${where}
+     GROUP BY i."product", i."warehouse", p."name", w."name"
+     ORDER BY i."product" ASC, i."warehouse" ASC`,
+    params
+  );
+  return ok(rows || [], '可用库存查询成功');
 }

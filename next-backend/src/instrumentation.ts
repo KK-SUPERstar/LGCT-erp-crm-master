@@ -14,6 +14,7 @@ const REQUIRED_MIGRATIONS = [
   '002_tenant_isolation',
   '003_receivablesettlements_tenant',
   '004_multi_currency',
+  '005_multi_warehouse',
 ];
 
 async function assertSchemaReady(): Promise<void> {

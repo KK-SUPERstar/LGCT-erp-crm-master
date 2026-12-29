@@ -50,6 +50,7 @@ export const LAB_MODULE_BY_ENTITY: Record<string, string> = {
 
   product: 'inventory',
   inventory: 'inventory',
+  warehouse: 'inventory',
   pricechange: 'inventory',
   pricing: 'inventory',
 

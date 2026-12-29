@@ -11,6 +11,7 @@ import { json, pageParams, qs } from '@/lib/http/req';
 import { hydrateRefs } from '@/lib/db/hydrate';
 import { resolveTenant } from '@/lib/db/tenant';
 import { resolveDocumentCurrency } from '@/lib/db/currency';
+import { availableQty } from './inventory';
 import { deriveReceivable } from './settlement';
 import type { Ctx } from '@/lib/http/crudHandler';
 
@@ -94,15 +95,15 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     return fail(failures.map((f) => `第${f.row}行 ${f.barcode || ''} ${f.reason}`).join('；'), 400, { failures });
   }
 
-  // 合并校验库存
+  // 合并校验库存（仓维度：默认仓沿用 products.stock 旧口径；其他仓按流水聚合）
+  const saleWh = String(body.warehouse || 'default').trim() || 'default';
   const requested = mergeRequested(prepared.map((p) => ({ product: p.productId, quantity: p.quantity })));
   for (const [productId, need] of requested.entries()) {
-    const product = await queryOne(
-      `SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
-      [productId, tenant]
-    );
-    if (!product || (Number(product.stock) || 0) < need) {
-      return fail(`商品「${prepared.find((p) => p.productId === productId)?.name}」库存不足，当前 ${product ? product.stock || 0 : 0}，需要 ${need}`);
+    const available = saleWh === 'default'
+      ? Number((await queryOne(`SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`, [productId, tenant]))?.stock) || 0
+      : await availableQty({ query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any, tenant, productId, saleWh);
+    if (available < need) {
+      return fail(`商品「${prepared.find((p) => p.productId === productId)?.name}」库存不足，仓「${saleWh}」当前可用 ${available}，需要 ${need}`);
     }
   }
 
@@ -121,13 +122,15 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const number = await allocateNumber('sale', Number(last.rows[0]?.number) || 0);
 
       for (const p of prepared) {
-        const r = await tx.query(
-          `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-          [p.productId, p.quantity, tenant]
-        );
-        if ((r.rowCount ?? 0) === 0) {
-          throw Object.assign(new Error(`商品「${p.name}」库存不足，可能已被其他单据占用`), { status: 400 });
+        if (saleWh === 'default') {
+          const r = await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+             WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+            [p.productId, p.quantity, tenant]
+          );
+          if ((r.rowCount ?? 0) === 0) {
+            throw Object.assign(new Error(`商品「${p.name}」库存不足，可能已被其他单据占用`), { status: 400 });
+          }
         }
       }
 
@@ -154,9 +157,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       for (const p of prepared) {
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,'out',$5,'sale',$6,$7,$8,$9,$10,now(),now())`,
-          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, saleId, number, p.costPrice, date ? new Date(date) : new Date(), `销售单:${saleId}`]
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,$4,'out',$5,$6,'sale',$7,$8,$9,$10,$11,now(),now())`,
+          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, saleWh, saleId, number, p.costPrice, date ? new Date(date) : new Date(), `销售单:${saleId}`]
         );
       }
 
@@ -205,18 +208,21 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         for (const f of flows.rows) {
           const qty = Number(f.quantity) || 0;
           const delta = f.type === 'in' ? -qty : qty;
-          // 回补同样要设下限：审核期曾加库存（saleAudit in）、期间又被售出时，
-          // 无下限的减法会把库存扣成负数。这里宁可让删单失败，也不做负库存。
-          const upd = await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-             WHERE "_id" = $1 AND "tenant_id" = $3 AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
-            [f.product, delta, tenant]
-          );
-          if ((upd.rowCount ?? 0) === 0) {
-            throw Object.assign(
-              new Error('库存不足，无法回滚该销售单的库存变动，请先核对库存流水'),
-              { status: 409 }
+          // 仓维度：仅默认仓变动过 products.stock；非默认仓只冲销流水
+          if (String(f.warehouse || 'default') === 'default') {
+            // 回补同样要设下限：审核期曾加库存（saleAudit in）、期间又被售出时，
+            // 无下限的减法会把库存扣成负数。这里宁可让删单失败，也不做负库存。
+            const upd = await tx.query(
+              `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+               WHERE "_id" = $1 AND "tenant_id" = $3 AND ($2 >= 0 OR COALESCE("stock",0) + $2 >= 0)`,
+              [f.product, delta, tenant]
             );
+            if ((upd.rowCount ?? 0) === 0) {
+              throw Object.assign(
+                new Error('库存不足，无法回滚该销售单的库存变动，请先核对库存流水'),
+                { status: 409 }
+              );
+            }
           }
         }
         await tx.query(

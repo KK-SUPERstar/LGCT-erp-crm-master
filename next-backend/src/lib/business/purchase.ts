@@ -250,10 +250,18 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
         throw Object.assign(new Error('采购单尚未审核通过，不能收货入库'), { status: 400 });
       }
 
-      // 收货：原子入库 + 移动加权平均成本
+      // 收货：原子入库 + 移动加权平均成本（仓维度：缺省默认仓，保持旧行为）
+      const wh = String(ctx.req.nextUrl.searchParams.get('warehouse') || 'default').trim() || 'default';
       for (const it of row.items || []) {
         const qty = Number(it.quantity) || 0;
         if (!it.product || qty <= 0) continue;
+        if (wh !== 'default') {
+          const whRow = await tx.query(
+            `SELECT 1 FROM "warehouses" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false LIMIT 1`,
+            [wh, tenant]
+          );
+          if (!whRow.rows.length) throw Object.assign(new Error(`仓库不存在：${wh}`), { status: 404 });
+        }
         const upd = await tx.query(
           `UPDATE "products" SET
              "costPrice" = CASE
@@ -261,10 +269,11 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
                  THEN (COALESCE("stock",0)*COALESCE("costPrice",0) + $2::numeric*$3::numeric) / (COALESCE("stock",0) + $2::numeric)
                ELSE $3::numeric
              END,
-             "stock" = COALESCE("stock",0) + $2::numeric,
+             "stock" = CASE WHEN $4 = 'default' THEN COALESCE("stock",0) + $2::numeric ELSE COALESCE("stock",0) END,
+             "defaultWarehouse" = CASE WHEN $4 = 'default' THEN COALESCE("defaultWarehouse",'default') ELSE "defaultWarehouse" END,
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4`,
-          [it.product, qty, Number(it.costPrice) || 0, tenant]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
+          [it.product, qty, Number(it.costPrice) || 0, wh, tenant]
         );
         // 历史实现不校验 rowCount：商品被软删或 ID 失效时仍继续写库存流水，
         // 产生「有流水、无库存」的孤儿记录。这里直接让整单收货失败回滚。
@@ -276,9 +285,9 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
         }
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,'in',$5,'purchase',$6,$7,$8,$9,$10,now(),now())`,
-          [genId(), tenant, ctx.admin._id, it.product, qty, id, row.number, Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `采购入库单:${id}`]
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,$4,'in',$5,$6,'purchase',$7,$8,$9,$10,$11,now(),now())`,
+          [genId(), tenant, ctx.admin._id, it.product, qty, wh, id, row.number, Number(it.costPrice) || 0, row.date ? new Date(row.date) : new Date(), `采购入库单:${id}`]
         );
       }
 

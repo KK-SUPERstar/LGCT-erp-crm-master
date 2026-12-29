@@ -121,6 +121,8 @@ export default function SaleCreatePage() {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [note, setNote] = useState('');
   const [rows, setRows] = useState<Row[]>([{ key: 1, quantity: 1, price: 0 }]);
+  const [warehouse, setWarehouse] = useState('default');
+  const [warehouses, setWarehouses] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
   const operator = useAuthStore((s) => s.current?.name) || '当前账号';
 
@@ -193,6 +195,12 @@ export default function SaleCreatePage() {
     }
   }, []);
 
+  useEffect(() => {
+    http.get('warehouse/list', { params: { page: 1, items: 100 } })
+      .then((r) => setWarehouses(r.data?.result || []))
+      .catch(() => {});
+  }, []);
+
   const setRow = (key: number, patch: Partial<Row>) =>
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const addRow = () => setRows((prev) => [...prev, { key: Date.now(), quantity: 1, price: 0 }]);
@@ -230,7 +238,8 @@ export default function SaleCreatePage() {
     if (!items.length) { toast.warning('请至少添加一条明细'); return; }
     for (const it of items) {
       const r = rows.find((x) => x.product === it.product);
-      if (num(r?.stock) < it.quantity) {
+      // 仓维度：默认仓沿用商品 stock 旧口径；其他仓由后端按仓聚合校验
+      if (warehouse === 'default' && num(r?.stock) < it.quantity) {
         toast.error(`「${r?.productName}」库存不足（可用 ${num(r?.stock)}，需要 ${it.quantity}）`);
         return;
       }
@@ -238,7 +247,7 @@ export default function SaleCreatePage() {
     setSaving(true);
     try {
       await post('sale/create', {
-        client, items, note,
+        client, items, note, warehouse,
         date: date ? new Date(date).toISOString() : new Date().toISOString(),
       });
       toast.success('销售单创建成功，提交财务审核');
@@ -285,6 +294,18 @@ export default function SaleCreatePage() {
               <div className="space-y-2">
                 <Label className="text-cn-sm text-ink-2">预计交付日期</Label>
                 <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9 rounded-control num" />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label className="text-cn-sm text-ink-2">出库仓库</Label>
+                <select
+                  value={warehouse}
+                  onChange={(e) => setWarehouse(e.target.value)}
+                  className="h-9 w-full rounded-control border border-line bg-surface px-3 text-cn-sm text-ink"
+                >
+                  {warehouses.map((w) => (
+                    <option key={w._id} value={w._id}>{w.name}{w.isDefault ? '（默认仓）' : ''}</option>
+                  ))}
+                </select>
               </div>
               <div className="space-y-2 sm:col-span-2">
                 <Label className="text-cn-sm text-ink-2">客户联系人</Label>

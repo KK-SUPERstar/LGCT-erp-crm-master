@@ -101,7 +101,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
   },
   inventory: {
     table: 'inventories',
-    writable: ['product', 'type', 'quantity', 'unitCost', 'date', 'note', 'sourceType', 'sourceId', 'sourceNumber', 'createdBy'],
+    writable: ['product', 'type', 'quantity', 'unitCost', 'date', 'note', 'sourceType', 'sourceId', 'sourceNumber', 'warehouse', 'createdBy'],
     sortable: ['date', 'quantity', 'created'],
     searchable: ['note'],
     module: 'inventory',
@@ -109,6 +109,13 @@ export const ENTITIES: Record<string, EntityMeta> = {
       product: { table: 'products', label: 'name' },
       createdBy: { table: 'admins', label: 'name' },
     },
+  },
+  warehouse: {
+    table: 'warehouses',
+    writable: ['name', 'code', 'isDefault', 'createdBy'],
+    sortable: ['name', 'created', 'updated'],
+    searchable: ['name', 'code'],
+    module: 'inventory',
   },
   invoice: {
     table: 'invoices',

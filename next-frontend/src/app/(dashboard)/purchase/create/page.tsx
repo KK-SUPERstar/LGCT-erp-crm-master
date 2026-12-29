@@ -30,6 +30,8 @@ export default function PurchaseCreatePage() {
   const [supplier, setSupplier] = useState<string>('');
   const [note, setNote] = useState('');
   const [currency, setCurrency] = useState('CNY');
+  const [warehouse, setWarehouse] = useState('default');
+  const [warehouses, setWarehouses] = useState<any[]>([]);
   const [rows, setRows] = useState<Row[]>([{ key: 1, quantity: 1, costPrice: 0 }]);
   const [saving, setSaving] = useState(false);
   const [scan, setScan] = useState('');
@@ -40,6 +42,7 @@ export default function PurchaseCreatePage() {
 
   useEffect(() => {
     http.get('supplier/listAll').then((r) => setSuppliers(r.data?.result || [])).catch(() => {});
+    http.get('warehouse/list', { params: { page: 1, items: 100 } }).then((r) => setWarehouses(r.data?.result || [])).catch(() => {});
     http.get('product/listAll').then((r) => {
       setProducts(r.data?.result || []);
       setTimeout(() => scanRef.current?.focus(), 100);
@@ -56,6 +59,7 @@ export default function PurchaseCreatePage() {
           setRows(draft.rows);
           setSupplier(draft.supplier || '');
           setNote(draft.note || '');
+          setWarehouse(draft.warehouse || 'default');
           setDraftRestored(true);
         }
       }
@@ -70,13 +74,13 @@ export default function PurchaseCreatePage() {
     if (!draftReady.current) return;
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify({ supplier, note, rows }));
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ supplier, note, rows, warehouse }));
       } catch {
         /* 隐私模式或空间不足时忽略 */
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [supplier, note, rows]);
+  }, [supplier, note, rows, warehouse]);
 
   // 用户修改内容后清掉上一轮校验提示，避免旧错误一直挂着
   useEffect(() => {
@@ -159,7 +163,7 @@ export default function PurchaseCreatePage() {
       .map((r) => ({ product: r.product, quantity: Number(r.quantity), costPrice: Number(r.costPrice) }));
     setSaving(true);
     try {
-      await http.post('purchase/create', { supplier, items, note, date: new Date().toISOString(), currency });
+      await http.post('purchase/create', { supplier, items, note, date: new Date().toISOString(), currency, warehouse });
       localStorage.removeItem(DRAFT_KEY);
       toast.success('采购单已创建，待审核通过后收货入库');
       router.push('/purchase/orders');
@@ -315,8 +319,8 @@ export default function PurchaseCreatePage() {
             <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="补充说明（可选）" className="min-h-24 text-cn-sm" />
           </SectionCard>
 
-          <SectionCard title="币种" hint="外币采购单按建单汇率折算为本位币入账，报表禁止跨币种直接相加">
-            <div className="flex items-center gap-3">
+          <SectionCard title="币种与仓库" hint="外币采购单按建单汇率折算入账；收货目标仓缺省为默认仓（兼容旧库存口径）">
+            <div className="flex flex-wrap items-center gap-3">
               <Select value={currency} onValueChange={setCurrency}>
                 <SelectTrigger className="h-9 w-40">
                   <SelectValue placeholder="选择币种" />
@@ -330,6 +334,17 @@ export default function PurchaseCreatePage() {
               <p className="text-cn-xs text-ink-3">
                 {currency === 'CNY' ? '本位币，汇率固定 1' : '按设置页汇率表折算为本位币'}
               </p>
+              <Select value={warehouse} onValueChange={setWarehouse}>
+                <SelectTrigger className="h-9 w-40">
+                  <SelectValue placeholder="选择仓库" />
+                </SelectTrigger>
+                <SelectContent>
+                  {warehouses.map((w) => (
+                    <SelectItem key={w._id} value={w._id}>{w.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-cn-xs text-ink-3">收货目标仓（缺省默认仓）</p>
             </div>
           </SectionCard>
         </div>

@@ -7,6 +7,7 @@ import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
 import { resolveTenant } from '@/lib/db/tenant';
+import { availableQty } from './inventory';
 import { ok, fail } from '@/lib/http/response';
 import { json, qs } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -217,8 +218,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       );
       const number = await allocateNumber('purchaseReturn', Number(last.rows[0]?.number) || 0);
 
-      // 原子扣减库存并回滚移动加权成本：新成本 =（原库存成本 − 退货数量 × 退货进价）/（原库存 − 退货数量）
+      // 原子扣减库存并回滚移动加权成本（仓维度：缺省默认仓，保持旧行为）
+      const prWh = String(body.warehouse || 'default').trim() || 'default';
       for (const p of prepared) {
+        if (prWh !== 'default') {
+          const avail = await availableQty(tx, tenant, p.productId, prWh);
+          if (avail < p.quantity) throw Object.assign(new Error(`商品「${p.name}」仓「${prWh}」库存不足，无法退货`), { status: 400 });
+        }
         const r = await tx.query(
           `UPDATE "products" SET
              "costPrice" = CASE
@@ -226,10 +232,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
                  THEN GREATEST(0, (COALESCE("stock",0)*COALESCE("costPrice",0) - $2*$3) / (COALESCE("stock",0) - $2))
                ELSE "costPrice"
              END,
-             "stock" = COALESCE("stock",0) - $2,
+             "stock" = CASE WHEN $5 = 'default' THEN COALESCE("stock",0) - $2 ELSE COALESCE("stock",0) END,
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND COALESCE("stock",0) >= $2`,
-          [p.productId, p.quantity, p.costPrice, tenant]
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND ($5 <> 'default' OR COALESCE("stock",0) >= $2)`,
+          [p.productId, p.quantity, p.costPrice, tenant, prWh]
         );
         if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`商品「${p.name}」库存不足，无法退货`), { status: 400 });
       }
@@ -268,9 +274,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       for (const p of prepared) {
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,'out',$5,'purchaseReturn',$6,$7,$8,$9,$10,now(),now())`,
-          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, returnId, number, p.costPrice, docDate, `采购退货单 #${number}`]
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,$4,'out',$5,$6,'purchaseReturn',$7,$8,$9,$10,$11,now(),now())`,
+          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, prWh, returnId, number, p.costPrice, docDate, `采购退货单 #${number}`]
         );
       }
 

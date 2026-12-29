@@ -116,6 +116,10 @@ export async function handleCreate(ctx: Ctx) {
   if (badField) {
     return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
   }
+  // 实体必填字段校验（仓库名称等）
+  if (ctx.entity === 'warehouse' && !String(body.name || '').trim()) {
+    return fail('请输入仓库名称', 400);
+  }
   // 租户由服务端写入，忽略前端传入的 tenant_id，避免越权写入他人租户
   const data: Record<string, any> = {
     createdBy: ctx.admin._id,
@@ -128,7 +132,7 @@ export async function handleCreate(ctx: Ctx) {
   for (const k of ['amount', 'totalAmount', 'totalCost', 'grossProfit', 'costPrice', 'retailPrice', 'unitPrice', 'unitCost', 'oldPrice', 'newPrice', 'subTotal', 'taxTotal', 'total', 'discount', 'credit', 'quantity', 'stock']) {
     if (data[k] !== undefined) data[k] = round2(data[k]);
   }
-  if (!data.date && body.date === undefined && ctx.meta.table !== 'products' && ctx.meta.table !== 'clients' && ctx.meta.table !== 'suppliers' && ctx.meta.table !== 'paymentmodes' && ctx.meta.table !== 'taxes') {
+  if (!data.date && body.date === undefined && ctx.meta.table !== 'products' && ctx.meta.table !== 'clients' && ctx.meta.table !== 'suppliers' && ctx.meta.table !== 'warehouses' && ctx.meta.table !== 'paymentmodes' && ctx.meta.table !== 'taxes') {
     data.date = new Date();
   }
 

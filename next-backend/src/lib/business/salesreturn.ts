@@ -34,16 +34,19 @@ export async function rollbackInTx(tx: any, returnId: string, tenant: string = D
   for (const f of flows.rows) {
     const qty = Number(f.quantity) || 0;
     if (qty <= 0) continue;
-    const upd = await tx.query(
-      `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-       WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-      [f.product, qty, tenant]
-    );
-    if ((upd.rowCount ?? 0) === 0) {
-      throw Object.assign(
-        new Error(`商品「${f.productName || f.product}」当前库存不足，已回补的 ${qty} 件可能已售出，无法回滚本次退货`),
-        { status: 400 }
+    // 仓维度：仅默认仓曾变动 products.stock；非默认仓只冲销流水
+    if (String(f.warehouse || 'default') === 'default') {
+      const upd = await tx.query(
+        `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+         WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+        [f.product, qty, tenant]
       );
+      if ((upd.rowCount ?? 0) === 0) {
+        throw Object.assign(
+          new Error(`商品「${f.productName || f.product}」当前库存不足，已回补的 ${qty} 件可能已售出，无法回滚本次退货`),
+          { status: 400 }
+        );
+      }
     }
   }
   await tx.query(
@@ -188,13 +191,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       );
       const number = await allocateNumber('salesReturn', Number(last.rows[0]?.number) || 0);
 
-      // 回补库存
+      // 回补库存（仓维度：缺省默认仓，保持旧行为）
+      const retWh = String(body.warehouse || 'default').trim() || 'default';
       for (const p of prepared) {
-        await tx.query(
-          `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
-          [p.productId, p.quantity, tenant]
-        );
+        if (retWh === 'default') {
+          await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+             WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+            [p.productId, p.quantity, tenant]
+          );
+        }
       }
 
       const returnId = genId();
@@ -208,13 +214,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         [returnId, tenant, number, client, saleId, date ? new Date(date) : new Date(), JSON.stringify(itemsJson), totalAmount, totalCost, reason?.trim() || null, ctx.admin._id]
       );
 
-      // 生成入库流水（销售退货回补）
+      // 生成入库流水（销售退货回补，仓维度）
       for (const p of prepared) {
         await tx.query(
           `INSERT INTO "inventories"
-           ("_id","removed","tenant_id","createdBy","product","type","quantity","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
-           VALUES ($1,false,$2,$3,$4,'in',$5,'saleReturn',$6,$7,$8,$9,$10,now(),now())`,
-          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, returnId, number, p.costPrice, date ? new Date(date) : new Date(), `销售退货单:${returnId}，${p.name}`]
+           ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","sourceType","sourceId","sourceNumber","unitCost","date","note","updated","created")
+           VALUES ($1,false,$2,$3,$4,'in',$5,$6,'saleReturn',$7,$8,$9,$10,$11,now(),now())`,
+          [genId(), tenant, ctx.admin._id, p.productId, p.quantity, retWh, returnId, number, p.costPrice, date ? new Date(date) : new Date(), `销售退货单:${returnId}，${p.name}`]
         );
       }
 

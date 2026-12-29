@@ -157,6 +157,7 @@ export const NAV_ITEMS: NavItem[] = [
       { title: '采购入库单', href: '/purchase/orders' },
       { title: '库存管理', href: '/inventory' },
       { title: '库存盘点', href: '/inventory/sheet' },
+      { title: '仓库管理', href: '/warehouse' },
     ],
   },
   { title: '员工管理', href: '/staff', icon: Users, module: 'staff' },
