@@ -138,6 +138,7 @@ const MAP: Record<string, Record<string, Handler>> = {
   client: {
     delete: client.remove,
     credit: client.credit,
+    'credit-exposure': client.exposure,
   },
   supplier: {
     delete: supplier.remove,
