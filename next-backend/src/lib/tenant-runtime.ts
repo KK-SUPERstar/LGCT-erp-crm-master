@@ -7,6 +7,7 @@
  * 未配置/找不到快照时回退为「未启用租户裁剪」，保持既有账号与默认租户行为不变。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export interface TenantRuntimeBundle {
@@ -27,6 +28,9 @@ interface RuntimeBundleDocument {
   generated_at?: string;
   source?: string;
   tenant_count?: number;
+  /** 控制面导出携带的各租户已发布版本/摘要（B-055 ACK 上报用） */
+  release_versions?: Record<string, number>;
+  release_checksums?: Record<string, string>;
   bundles: Record<string, TenantRuntimeBundle>;
 }
 
@@ -110,6 +114,63 @@ interface RemoteRuntimeState {
 let remote: RemoteRuntimeState | null = null;
 let lastEtag: string | null = null;
 
+/** 数据平面实例标识（控制面观测区分实例；默认主机名，可 env 覆盖）。 */
+export function dataPlaneInstanceId(): string {
+  const configured = String(process.env.ERP_INSTANCE_ID || process.env.ERP_HOSTNAME || '').trim();
+  if (configured) return configured;
+  try {
+    return String(os.hostname() || '').trim() || 'erp-instance';
+  } catch {
+    return 'erp-instance';
+  }
+}
+
+/** 当前 ERP 应用版本（ACK 上报 appVersion；可 env 覆盖，缺省 null）。 */
+export function erpAppVersion(): string | null {
+  const v = String(process.env.ERP_APP_VERSION || '').trim();
+  return v || null;
+}
+
+/** 已上报 ACK 的租户版本指纹（避免 TTL 节流内重复上报；版本/摘要变化才重报）。 */
+const lastAcked: Record<string, { version: number; checksum: string }> = {};
+
+/**
+ * B-055：向控制面上报运行包投递确认（POST /api/v1/runtime-bundles/ack）。
+ * 确认当前实例实际加载的 tenantId/instanceId/version/checksum/appVersion，
+ * 使控制面能看到期望版本与真实观测版本是否一致（runtime-observation）。
+ * 上报失败仅记录日志，不阻断运行包加载（控制面不可用时降级本地缓存）。
+ */
+async function reportAckForDocument(baseUrl: string, doc: RuntimeBundleDocument): Promise<void> {
+  const versions = doc.release_versions || {};
+  const checksums = doc.release_checksums || {};
+  const instanceId = dataPlaneInstanceId();
+  const appVersion = erpAppVersion();
+  const token = String(process.env.DATA_PLANE_TOKEN || '').trim();
+  for (const [tenantId, version] of Object.entries(versions)) {
+    const checksum = checksums[tenantId];
+    if (!checksum) continue;
+    const prev = lastAcked[tenantId];
+    if (prev && prev.version === version && prev.checksum === checksum) continue; // 未变化不重报
+    try {
+      const res = await fetch(`${baseUrl}/api/v1/runtime-bundles/ack`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(token ? { 'x-data-plane-token': token } : {}),
+        },
+        body: JSON.stringify({ tenantId, instanceId, version, checksum, appVersion }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(`ACK HTTP ${res.status}`);
+      lastAcked[tenantId] = { version, checksum };
+      console.log(`[tenant-runtime] 运行包 ACK 已上报：租户 ${tenantId} v${version}（实例 ${instanceId}）`);
+    } catch (err: any) {
+      console.error(`[tenant-runtime] 运行包 ACK 上报失败（租户 ${tenantId}）：${err?.message || err}`);
+    }
+  }
+}
+
 /** 拉取节流间隔（毫秒）；默认 60s，可用 LGCT_RUNTIME_TTL_MS 覆盖。 */
 function runtimeTtlMs(): number {
   const raw = Number(process.env.LGCT_RUNTIME_TTL_MS);
@@ -179,6 +240,8 @@ export async function loadRuntimeBundles(): Promise<RuntimeBundleDocument | null
       const doc = await fetchFromControlPlane(baseUrl);
       remote = { doc, etag: lastEtag, fetchedAt: Date.now(), source: 'control-plane' };
       persistRuntimeDocument(doc);
+      // B-055：采用新文档后异步上报投递确认（失败不阻断加载）
+      void reportAckForDocument(baseUrl, doc);
       return doc;
     } catch (err: any) {
       console.error('[tenant-runtime] 控制平面拉取失败，降级本地缓存：', err?.message || err);
