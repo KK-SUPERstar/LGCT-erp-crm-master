@@ -117,6 +117,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     'batch-pick': inventory.batchPick,
     fefo: inventory.fefo,
     fifo: inventory.fifo,
+    balance: inventory.balance,
   },
   reservation: {
     create: reservation.create,

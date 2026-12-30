@@ -413,3 +413,130 @@ export async function consumeBatchInTx(tx: any, tenant: string, product: string,
   }
   return plan;
 }
+
+/** 库存余额投影（B-057，只读）：统一账面库存、QC 可用量、预留承诺、批次成本剩余与差异诊断口径。
+ *  GET /inventory/balance?product=&warehouse= —— 按 (商品, 仓) 聚合只读投影，不写任何数据。
+ *  口径：
+ *   bookQty       = 流水账面（in − out，全 QC 状态）
+ *   qcAvailable   = QC 可用（排除 qcStatus pending/failed）
+ *   reserved      = 活跃预留承诺（hard + 未过期 soft）
+ *   committedAvail = qcAvailable − reserved（承诺后可用）
+ *   batchRemaining = 批次成本剩余合计（batchcosts.remaining）
+ * 差异诊断：默认仓账面 vs products.stock、批次剩余超可用、承诺后可用为负、预留超可用。 */
+export async function balance(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const productFilter = String(ctx.req.nextUrl.searchParams.get('product') || '').trim();
+  const warehouseFilter = String(ctx.req.nextUrl.searchParams.get('warehouse') || '').trim();
+  // 过滤条件参数化：占位符按实际参数顺序动态编号（$2/$3...）
+  const conds: string[] = [];
+  const params: unknown[] = [tenant];
+  let paramIdx = 2;
+  if (productFilter) { conds.push(`"product" = $${paramIdx++}`); params.push(productFilter); }
+  if (warehouseFilter) { conds.push(`"warehouse" = $${paramIdx++}`); params.push(warehouseFilter); }
+  const resConds = conds;
+  const batchConds = conds;
+  const flowWhere = `"removed" = false AND "tenant_id" = $1${conds.length ? ` AND ${conds.join(' AND ')}` : ''}`;
+
+  const [bookRows, qcRows, resRows, batchRows] = await Promise.all([
+    query(`SELECT "product", "warehouse",
+             COALESCE(SUM(CASE WHEN "type" = 'in' THEN quantity ELSE -quantity END),0)::numeric(18,4) AS book_qty
+           FROM "inventories" WHERE ${flowWhere} GROUP BY "product", "warehouse"`, params),
+    query(`SELECT "product", "warehouse",
+             COALESCE(SUM(CASE WHEN "type" = 'in' THEN quantity ELSE -quantity END),0)::numeric(18,4) AS qc_available
+           FROM "inventories" WHERE ${flowWhere}
+             AND ("qcStatus" IS NULL OR "qcStatus" = 'passed') GROUP BY "product", "warehouse"`, params),
+    query(`SELECT "product", "warehouse",
+             COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved
+           FROM "reservations" WHERE "removed" = false AND "tenant_id" = $1
+             AND ("type" = 'hard' OR "expiresAt" > now())
+             ${resConds.length ? `AND ${resConds.join(' AND ')}` : ''}
+           GROUP BY "product", "warehouse"`, params),
+    query(`SELECT "product", "warehouse",
+             COALESCE(SUM("remaining"),0)::numeric(18,4) AS batch_remaining
+           FROM "batchcosts" WHERE "removed" = false AND "tenant_id" = $1
+             ${batchConds.length ? `AND ${batchConds.join(' AND ')}` : ''}
+           GROUP BY "product", "warehouse"`, params),
+  ]);
+
+  const productIds = [
+    ...bookRows.map((r: any) => String(r.product)),
+    ...qcRows.map((r: any) => String(r.product)),
+    ...resRows.map((r: any) => String(r.product)),
+    ...batchRows.map((r: any) => String(r.product)),
+  ];
+  const nameMap = new Map<string, string>();
+  if (productIds.length) {
+    const seen = Array.from(new Set(productIds));
+    for (let i = 0; i < seen.length; i += 200) {
+      const ph = seen.slice(i, i + 200).map((_, j) => `$${j + 2}`).join(', ');
+      const prodRows = await query(
+        `SELECT "_id", "name" FROM "products" WHERE "removed" = false AND "tenant_id" = $1 AND "_id" IN (${ph})`,
+        [tenant, ...seen.slice(i, i + 200)],
+      );
+      prodRows.forEach((p: any) => nameMap.set(String(p._id), p.name || String(p._id)));
+    }
+  }
+
+  // 默认仓账面（products.stock）——差异诊断对照
+  const stockConds: string[] = [];
+  const stockParams: unknown[] = [tenant];
+  let stockIdx = 2;
+  if (productFilter) { stockConds.push(`"_id" = $${stockIdx++}`); stockParams.push(productFilter); }
+  const stockRows = await query(
+    `SELECT "_id", "stock" FROM "products" WHERE "removed" = false AND "tenant_id" = $1${stockConds.length ? ` AND ${stockConds.join(' AND ')}` : ''}`,
+    stockParams,
+  );
+  const stockMap = new Map<string, number>();
+  stockRows.forEach((s: any) => stockMap.set(String(s._id), Number(s.stock) || 0));
+
+  const merge = new Map<string, {
+    product: string; warehouse: string; bookQty: number; qcAvailable: number;
+    reserved: number; committedAvail: number; batchRemaining: number; productStock: number | null;
+    discrepancies: string[];
+  }>();
+  const put = (product: string, warehouse: string, field: string, value: number) => {
+    const key = `${product}|${warehouse}`;
+    let row = merge.get(key);
+    if (!row) {
+      row = { product, warehouse, bookQty: 0, qcAvailable: 0, reserved: 0, committedAvail: 0, batchRemaining: 0, productStock: null, discrepancies: [] };
+      merge.set(key, row);
+    }
+    (row as any)[field] = value;
+  };
+  bookRows.forEach((r: any) => put(String(r.product), String(r.warehouse), 'bookQty', Number(r.book_qty)));
+  qcRows.forEach((r: any) => put(String(r.product), String(r.warehouse), 'qcAvailable', Number(r.qc_available)));
+  resRows.forEach((r: any) => put(String(r.product), String(r.warehouse), 'reserved', Number(r.reserved)));
+  batchRows.forEach((r: any) => put(String(r.product), String(r.warehouse), 'batchRemaining', Number(r.batch_remaining)));
+
+  const out = Array.from(merge.values()).map((row) => {
+    row.committedAvail = round4(row.qcAvailable - row.reserved);
+    if (row.warehouse === 'default') row.productStock = stockMap.get(row.product) ?? null;
+    // 差异诊断口径
+    if (row.warehouse === 'default' && row.productStock !== null && Math.abs(row.bookQty - row.productStock) > 0.005) {
+      row.discrepancies.push(`default_warehouse_book_vs_stock: 流水账面 ${row.bookQty} vs products.stock ${row.productStock}`);
+    }
+    if (row.batchRemaining > row.qcAvailable + 0.005) {
+      row.discrepancies.push(`batch_over_available: 批次剩余 ${row.batchRemaining} 超过 QC 可用 ${row.qcAvailable}`);
+    }
+    if (row.reserved > row.qcAvailable + 0.005) {
+      row.discrepancies.push(`reserved_over_available: 预留承诺 ${row.reserved} 超过 QC 可用 ${row.qcAvailable}`);
+    }
+    if (row.committedAvail < -0.005) {
+      row.discrepancies.push(`negative_committed_available: 承诺后可用 ${row.committedAvail} 为负`);
+    }
+    return {
+      product: row.product,
+      productName: nameMap.get(row.product) || row.product,
+      warehouse: row.warehouse,
+      bookQty: round4(row.bookQty),
+      qcAvailable: round4(row.qcAvailable),
+      reserved: round4(row.reserved),
+      committedAvail: round4(row.committedAvail),
+      batchRemaining: round4(row.batchRemaining),
+      productStock: row.productStock,
+      discrepancies: row.discrepancies,
+    };
+  });
+
+  return ok(out, '库存余额投影获取成功');
+}
