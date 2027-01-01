@@ -57,11 +57,11 @@ export async function adjust(ctx: Ctx): Promise<NextResponse> {
       [pid, round2(newPrice), tenant]
     );
 
-    // 调价历史写入 pricechanges（列名对齐旧模型 PriceChange）
+    // 调价历史写入 pricechanges（列名对齐 main 实际 schema：product/oldPrice/newPrice/reason/date）
     await tx.query(
-      `INSERT INTO "pricechanges" ("_id","removed","tenant_id","product","productName","field","oldValue","newValue","source","reason","operator","updated","created")
-       VALUES ($1,false,$2,$3,$4,'retailPrice',$5,$6,'adjust',$7,$8,now(),now())`,
-      [genId(), tenant, pid, old.rows[0]?.name || null, oldVal, round2(newPrice), reason || null, ctx.admin._id]
+      `INSERT INTO "pricechanges" ("_id","removed","tenant_id","createdBy","product","oldPrice","newPrice","reason","date","updated","created")
+       VALUES ($1,false,$2,$3,$4,$5,$6,$7,now(),now(),now())`,
+      [genId(), tenant, ctx.admin._id, pid, oldVal, round2(newPrice), reason || null]
     );
 
     return ok(null, '调价成功');

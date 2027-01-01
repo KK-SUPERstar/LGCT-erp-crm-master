@@ -91,6 +91,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     convert: quote.convert,
   },
   supplierprice: {
+    create: supplierprice.create,
     review: supplierprice.review,
   },
   product: {

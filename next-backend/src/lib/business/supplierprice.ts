@@ -9,8 +9,59 @@ import { resolveTenant, DEFAULT_TENANT } from '@/lib/db/tenant';
 import { genId, round2 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
+import { findUnsafeField } from '@/lib/http/inputGuard';
 import { lockActiveProductsForReference } from './productReferenceLock';
 import type { Ctx } from '@/lib/http/crudHandler';
+
+/** 供应商报价可写字段（与 entities.supplierprice.writable 及表结构对齐，无 date 列） */
+const WRITABLE = ['supplier', 'product', 'costPrice', 'retailPrice', 'description', 'auditStatus'];
+
+/**
+ * 供应商报价创建（专用事务接口，L-1 引用锁定协议引用侧）：
+ * 写入前在事务内 FOR SHARE 锁定商品与供应商（与 product.remove/supplier.remove 的 FOR UPDATE 互斥），
+ * 再校验引用存在后写入。历史实现落到通用 handleCreate 会向无 date 列的 supplierprices 注入 date 导致 500。
+ */
+export async function create(ctx: Ctx): Promise<NextResponse> {
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  const body = await json(ctx.req);
+  const badField = findUnsafeField(body, WRITABLE);
+  if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+  try {
+    return await withTransaction(async (tx) => {
+      const missing = await lockActiveProductsForReference(tx, tenant, [body.product]);
+      if (body.product && missing.length) return fail('商品不存在或不属于当前租户', 400);
+      if (body.supplier) {
+        const sup = await tx.query(
+          `SELECT "_id" FROM "suppliers" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR SHARE`,
+          [body.supplier, tenant]
+        );
+        if (!sup.rows.length) return fail('供应商不存在或不属于当前租户', 400);
+      }
+      const data: Record<string, any> = { createdBy: ctx.admin._id };
+      for (const key of WRITABLE) {
+        if (body[key] !== undefined) data[key] = body[key];
+      }
+      for (const key of ['costPrice', 'retailPrice']) {
+        if (data[key] !== undefined) data[key] = round2(data[key]);
+      }
+      const id = genId();
+      const dataKeys = Object.keys(data);
+      const cols = ['_id', 'removed', ...dataKeys];
+      const values = [id, false, ...dataKeys.map((k) => data[k]), tenant];
+      const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
+      const colSql = cols.map((c) => `"${c}"`).join(', ');
+      await tx.query(
+        `INSERT INTO "supplierprices" (${colSql}, "tenant_id")
+         VALUES (${placeholders})`,
+        values
+      );
+      const row = await tx.query(`SELECT * FROM "supplierprices" WHERE "_id" = $1 AND "tenant_id" = $2`, [id, tenant]);
+      return ok(row.rows[0], '创建成功');
+    });
+  } catch (err: any) {
+    return fail(err.message || '创建供应商报价失败', err.status || 500);
+  }
+}
 
 /**
  * 报价通过后的价格落地（供 review 与审批中心共用，避免两条路径口径不一致）：
