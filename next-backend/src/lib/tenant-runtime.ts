@@ -272,13 +272,25 @@ async function fetchScopedForTenant(baseUrl: string, tenantId: string, token: st
     cache: 'no-store',
     signal: AbortSignal.timeout(10_000),
   });
-  if (res.status === 304 && prev?.doc) return prev.doc;
+  if (res.status === 304 && prev?.doc) {
+    // B-061（L2）：304 命中同样刷新 TTL，避免每个周期都多打一次带 if-none-match 的往返
+    tenantRemote.set(tenantId, { doc: prev.doc, etag: prev.etag, fetchedAt: Date.now() });
+    return prev.doc;
+  }
   if (!res.ok) throw new Error(`控制平面返回 HTTP ${res.status}`);
   const doc = validateRuntimeDocument(await res.json(), `控制平面(租户 ${tenantId})`);
-  // fail-closed：租户级凭证被承诺只返回本租户 bundle；发现他人租户即拒绝采用（控制面违约证据）
+  // B-059/B-061（L1）fail-closed：租户级凭证被承诺只包含本租户数据；bundles 与
+  // release_versions/release_checksums 任一键越界都拒绝采用（控制面违约证据，不落缓存不 ACK）
   for (const key of Object.keys(doc.bundles)) {
     if (key !== tenantId) {
       throw new Error(`控制面为租户 ${tenantId} 返回了他人租户 ${key} 的运行包，拒绝采用`);
+    }
+  }
+  for (const field of ['release_versions', 'release_checksums'] as const) {
+    for (const key of Object.keys(doc[field] || {})) {
+      if (key !== tenantId) {
+        throw new Error(`控制面为租户 ${tenantId} 的 ${field} 夹带他人租户 ${key}，拒绝采用`);
+      }
     }
   }
   tenantRemote.set(tenantId, { doc, etag: res.headers.get('etag') || null, fetchedAt: Date.now() });
@@ -327,7 +339,14 @@ async function loadPerTenantRuntimeBundles(baseUrl: string, tokens: Record<strin
       }
     })());
   }
-  if (jobs.length) await Promise.allSettled(jobs);
+  // B-061（L3）：无新拉取时直接返回现有合并文档，避免每次调用的序列化+写盘放大
+  if (!jobs.length) {
+    if (remote?.doc) return remote.doc;
+    const merged = mergedPerTenantDocument();
+    if (Object.keys(merged.bundles).length) return merged;
+    return readRuntimeDocument() || null;
+  }
+  await Promise.allSettled(jobs);
   const merged = mergedPerTenantDocument();
   if (Object.keys(merged.bundles).length) {
     persistRuntimeDocument(merged);

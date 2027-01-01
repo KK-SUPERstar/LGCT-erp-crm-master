@@ -268,6 +268,9 @@ async function main() {
   await sleep(2500);
   const obsB2 = await obsOf(T_B);
   check('吊销后租户 B 不再产生新 ACK（观测行数不变）', obsB2.observed.length === bAcksBefore, `before=${bAcksBefore} after=${obsB2.observed.length}`);
+  // B-061（L4）：显式断言 B 降级后其上次有效运行包内容仍保留在本地文档
+  const mergedAfter = JSON.parse(readFileSync(BUNDLE_FILE, 'utf8'));
+  check('吊销后租户 B 降级内容仍在（上次有效运行包保留）', mergedAfter.bundles?.[T_B]?.enabled_modules?.includes('finance') === true, JSON.stringify(Object.keys(mergedAfter.bundles || {})));
 
   // 10. 汇总
   const passed = results.filter((r) => r.ok).length;
