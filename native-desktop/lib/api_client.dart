@@ -80,13 +80,27 @@ class ApiClient {
     _baseUrl = normalizeBaseUrl(value);
   }
 
+  /// 地址是否指向本机回环（兼容带/不带协议头、带端口的写法）。
+  static bool _isLoopbackReference(String raw) {
+    var v = raw.trim();
+    final idx = v.indexOf('://');
+    if (idx >= 0) v = v.substring(idx + 3);
+    v = v.split('/').first;
+    final host = (v.contains(':') ? v.substring(0, v.indexOf(':')) : v).toLowerCase();
+    return host == '127.0.0.1' || host == 'localhost' || host == '::1' || host == '[::1]';
+  }
+
   static String normalizeBaseUrl(String raw) {
     var value = raw.trim();
     // 不再兜底写死的 127.0.0.1:8890：本机服务端口由后端启动时随机分配并
     // 写入 backend-instance.json，由 AppController 解析后注入（P2-05）。
     if (value.isEmpty) return '';
+    final loopback = _isLoopbackReference(value);
     if (!value.startsWith('http://') && !value.startsWith('https://')) {
-      value = 'http://$value';
+      // C-01：不带协议头时，本机地址补 http（由实例令牌保护），
+      // 公网地址一律按 https——绝大多数用户手输域名不会写协议头。
+      final scheme = loopback ? 'http' : 'https';
+      value = '$scheme://$value';
     }
     value = value.replaceAll(RegExp(r'/+$'), '');
     if (!value.endsWith('/api')) value = '$value/api';
@@ -117,7 +131,11 @@ class ApiClient {
     bool allowRebind = true,
   }) async {
     if (_baseUrl.isEmpty && !(allowRebind && await _rebindInstance())) {
-      throw ApiException('未发现本机 ERP 服务，请确认后端已启动，或在登录页填写服务器地址');
+      throw ApiException('未发现本机 ERP 服务：请运行 scripts\\start-desktop-backend.cmd 以安全模式启动后端，或在「服务器设置」填写 https 地址');
+    }
+    if (_baseUrl.startsWith('http://') && !_isLoopbackReference(_baseUrl)) {
+      // C-01：明文 http 到非本机地址会把登录口令暴露给链路攻击者（中间人/DNS 劫持）
+      throw ApiException('服务器地址必须使用 https://（明文 http 会把登录口令暴露给链路攻击者），请在「服务器设置」中修改');
     }
     late http.Response response;
     try {

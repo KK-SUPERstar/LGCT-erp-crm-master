@@ -81,12 +81,17 @@ class AppController extends ChangeNotifier {
     if (instance != null && (saved == null || _isLoopbackUrl(saved.baseUrl))) {
       api.baseUrl = instance.baseUrl;
       api.instanceToken = instance.token;
-    } else if (saved != null) {
+    } else if (saved != null && !_isLoopbackUrl(saved.baseUrl)) {
+      // 远程会话：按会话里保存的地址连接
       api.baseUrl = saved.baseUrl;
       api.instanceToken = null;
     } else {
       final rememberedUrl = await store.loadBaseUrl();
-      if (rememberedUrl != null) api.baseUrl = rememberedUrl;
+      // R-02：本机回环地址必须有实例文件背书，否则不回落——
+      // 明文 8890 被本机其他进程顶替时，回落路径会把登录口令送出去
+      if (rememberedUrl != null && !_isLoopbackUrl(rememberedUrl)) {
+        api.baseUrl = rememberedUrl;
+      }
       api.instanceToken = null;
     }
     if (saved == null) {
@@ -111,6 +116,12 @@ class AppController extends ChangeNotifier {
       api.baseUrl = instance.baseUrl;
       api.instanceToken = instance.token;
       return;
+    }
+    if (_isLoopbackUrl(serverUrl)) {
+      // R-02：回环目标没有实例文件背书时不发送任何请求——
+      // 这条路径正是明文口令被本机假后端截获的入口（探针已实测 CAPTURED）
+      throw ApiException(
+        '未发现本机 ERP 服务：请运行 scripts\\start-desktop-backend.cmd 以安全模式启动后端，或在服务器设置填写 https 地址');
     }
     api.baseUrl = serverUrl;
     api.instanceToken = null;

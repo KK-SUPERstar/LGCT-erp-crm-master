@@ -120,6 +120,11 @@ app.prepare().then(() => {
     req.headers['x-forwarded-for'] = ip;
     handle(req, res);
   });
+  if (!localBinding && trustedProxyCount === 0) {
+    console.warn('> 提示：TRUSTED_PROXY_COUNT=0（直连部署）。若本服务部署在反向代理/CDN 之后，');
+    console.warn('> 请按实际代理层数设置该值（一层代理设 1），否则限流与审计会把代理 IP 当成客户端 IP：');
+    console.warn('> 全体用户共享一个来源，登录限流可被一人打满而锁死所有人（安全测试 C-02）。');
+  }
   const listenPort = localBinding && !process.env.PORT ? 0 : port;
   const listenHost = localBinding ? '127.0.0.1' : undefined;
   server.listen(listenPort, listenHost, () => {

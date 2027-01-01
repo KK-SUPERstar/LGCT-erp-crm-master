@@ -453,7 +453,7 @@ class _LoginCard extends StatelessWidget {
             TextField(
               controller: server,
               decoration: const InputDecoration(
-                hintText: 'http://127.0.0.1:8890',
+                hintText: 'https://你的域名',
                 prefixIcon: Icon(
                   Icons.link_rounded,
                   size: 18,
@@ -463,7 +463,7 @@ class _LoginCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             const Text(
-              '填后端服务地址即可，默认 8890，不要填前端 3000。',
+              '云服务器填 https 地址（不带协议头也按 https 处理）；本机单机版留空即可自动发现。',
               style: TextStyle(fontSize: 11, color: AppColors.faint),
             ),
             const SizedBox(height: 10),

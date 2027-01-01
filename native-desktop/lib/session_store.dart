@@ -84,11 +84,32 @@ class SessionStore {
       if (json is! Map) return null;
       final port = json['port'];
       final token = (json['token'] ?? '').toString().trim();
+      final pid = json['pid'];
       if (port is! int || port < 1 || port > 65535) return null;
       if (token.isEmpty || token.length > 128) return null;
+      // R-03：写入进程已不存在说明是残留文件（taskkill /F 或崩溃不触发退出清理），
+      // 按不存在处理，避免客户端对着死端口反复重试、界面停在「无法连接」
+      if (!_isPidAlive(pid)) return null;
       return (baseUrl: 'http://127.0.0.1:$port', token: token);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 进程是否存活（Windows 用 tasklist，其他平台 kill -0）；查询失败时保守返回 true。
+  bool _isPidAlive(dynamic pid) {
+    final p = pid is int ? pid : int.tryParse('${pid ?? ''}');
+    if (p == null || p <= 0) return false;
+    try {
+      if (Platform.isWindows) {
+        final r = Process.runSync('tasklist', ['/FI', 'PID eq $p', '/NH', '/FO', 'CSV']);
+        if (r.exitCode != 0) return true;
+        return (r.stdout as String).contains(',"$p",');
+      }
+      final r = Process.runSync('kill', ['-0', '$p']);
+      return r.exitCode == 0;
+    } catch (_) {
+      return true;
     }
   }
 
@@ -102,7 +123,7 @@ class SessionStore {
       if (userJson is! Map) return null;
       final user = AuthUser.fromSessionJson(userJson.cast<String, dynamic>());
       if (user.token.isEmpty) return null;
-      final baseUrl = (map['baseUrl'] ?? 'http://127.0.0.1:8890').toString();
+      final baseUrl = (map['baseUrl'] ?? '').toString();
       return (baseUrl: baseUrl, user: user);
     } catch (_) {
       return null;
