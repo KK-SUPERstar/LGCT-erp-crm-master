@@ -29,7 +29,7 @@ function corsHeaders(origin: string | null): Record<string, string> | null {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Backup-Verify',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Backup-Verify, Idempotency-Key, X-Idempotency-Key',
     'Access-Control-Max-Age': '600',
     // 响应随 Origin 变化，禁止中间缓存按错误维度复用
     Vary: 'Origin',

@@ -589,6 +589,27 @@ const MIGRATIONS = [
       `ALTER TABLE "sales" ADD COLUMN IF NOT EXISTS "cancelReason" TEXT`,
     ],
   },
+  {
+    version: '023_idempotency_keys',
+    label: '平台幂等存储：idempotency_keys 租户隔离统一存储（C05 L4 / CON-01）',
+    sqls: [
+      // 平台横切幂等表：PK(tenant_id,key)，request_hash 判同键异参，response_json 存重放响应，
+      // expires_at 控制重放有效期（不永久重放）。tx 内写入，与业务事务同生共死。
+      `CREATE TABLE IF NOT EXISTS "idempotency_keys" (
+         "tenant_id" VARCHAR(64) NOT NULL,
+         "key" VARCHAR(256) NOT NULL,
+         "request_hash" VARCHAR(64) NOT NULL,
+         "status" VARCHAR(16) NOT NULL DEFAULT 'in_progress',
+         "response_json" JSONB,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "expires_at" TIMESTAMPTZ,
+         PRIMARY KEY ("tenant_id","key"),
+         CONSTRAINT "chk_idem_status" CHECK ("status" IN ('in_progress','done','failed'))
+       )`,
+      `CREATE INDEX IF NOT EXISTS "idx_idempotency_expires"
+         ON "idempotency_keys" ("expires_at")`,
+    ],
+  },
 ];
 
 /* ============================================================

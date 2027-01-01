@@ -16,6 +16,7 @@ import { consumeInTx, releaseSaleReservationsInTx } from './reservation';
 import { checkSod } from '@/lib/security/sod';
 import { consumeBatchInTx } from './inventory';
 import { deriveReceivable } from './settlement';
+import { beginIdempotency, storeIdempotencyResponse, requestHash } from '@/lib/platform/idempotency';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 interface Item {
@@ -166,6 +167,19 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     }
   }
 
+  // 平台幂等层（CON-01）：同租户同 Idempotency-Key 同参 → 重放原响应；同键异参 → 409。
+  // 键缺省时直接放行，兼容存量无键客户端。
+  const idemKey = String(ctx.req.headers.get('idempotency-key') || '').trim();
+  if (idemKey) {
+    const begin = await beginIdempotency({ tenant, key: idemKey, requestHash: requestHash(body) });
+    if (begin.replay) {
+      return ok(begin.response!.result, begin.response!.message || '销售单创建成功（幂等重放）');
+    }
+    if (begin.conflict) {
+      return fail('幂等键与请求参数不匹配', 409, { code: 'IDEMPOTENCY_CONFLICT' });
+    }
+  }
+
   try {
     return await withTransaction(async (tx) => {
       const last = await tx.query(
@@ -247,7 +261,18 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [saleId, tenant]
       );
-      return ok(created.rows[0], `销售单创建成功，合计 ${totalAmount}`);
+      const result = created.rows[0];
+      const message = `销售单创建成功，合计 ${totalAmount}`;
+      // 幂等结果与业务同事务落库：事务回滚则幂等记录一并回滚，不会留下"成功"假象
+      if (idemKey) {
+        await storeIdempotencyResponse({
+          tenant,
+          key: idemKey,
+          response: { success: true, result, message },
+          tx,
+        });
+      }
+      return ok(result, message);
     });
   } catch (err: any) {
     return fail(err.message || '创建销售单失败', err.status || 500);
