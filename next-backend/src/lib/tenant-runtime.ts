@@ -101,6 +101,7 @@ let cached: { path: string; mtimeMs: number; doc: RuntimeBundleDocument | null }
 
 export function resetRuntimeBundleCache() {
   cached = null;
+  tenantRemote.clear(); // B-059：租户级拉取状态一并重置，测试可从干净状态开始
 }
 
 /** 接口模式（B-018）：控制平面拉取状态。 */
@@ -138,33 +139,40 @@ const lastAcked: Record<string, { version: number; checksum: string }> = {};
  * B-055：向控制面上报运行包投递确认（POST /api/v1/runtime-bundles/ack）。
  * 确认当前实例实际加载的 tenantId/instanceId/version/checksum/appVersion，
  * 使控制面能看到期望版本与真实观测版本是否一致（runtime-observation）。
+ * B-059：配置租户级令牌映射时，ACK 用该租户自己的服务凭证（Authorization Bearer lgsts_…）；
+ * 未配置映射时保持全局数据平面令牌（x-data-plane-token）。
  * 上报失败仅记录日志，不阻断运行包加载（控制面不可用时降级本地缓存）。
  */
-async function reportAckForDocument(baseUrl: string, doc: RuntimeBundleDocument): Promise<void> {
+async function reportAckForDocument(
+  baseUrl: string,
+  doc: RuntimeBundleDocument,
+  tenantTokens?: Record<string, string> | null,
+): Promise<void> {
   const versions = doc.release_versions || {};
   const checksums = doc.release_checksums || {};
   const instanceId = dataPlaneInstanceId();
   const appVersion = erpAppVersion();
-  const token = String(process.env.DATA_PLANE_TOKEN || '').trim();
+  const globalToken = String(process.env.DATA_PLANE_TOKEN || '').trim();
   for (const [tenantId, version] of Object.entries(versions)) {
     const checksum = checksums[tenantId];
     if (!checksum) continue;
     const prev = lastAcked[tenantId];
     if (prev && prev.version === version && prev.checksum === checksum) continue; // 未变化不重报
+    const tenantToken = tenantTokens?.[tenantId] || '';
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (tenantToken) headers.authorization = `Bearer ${tenantToken}`;
+    else if (globalToken) headers['x-data-plane-token'] = globalToken;
     try {
       const res = await fetch(`${baseUrl}/api/v1/runtime-bundles/ack`, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(token ? { 'x-data-plane-token': token } : {}),
-        },
+        headers,
         body: JSON.stringify({ tenantId, instanceId, version, checksum, appVersion }),
         cache: 'no-store',
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) throw new Error(`ACK HTTP ${res.status}`);
       lastAcked[tenantId] = { version, checksum };
-      console.log(`[tenant-runtime] 运行包 ACK 已上报：租户 ${tenantId} v${version}（实例 ${instanceId}）`);
+      console.log(`[tenant-runtime] 运行包 ACK 已上报：租户 ${tenantId} v${version}（实例 ${instanceId}${tenantToken ? '，租户级凭证' : ''}）`);
     } catch (err: any) {
       console.error(`[tenant-runtime] 运行包 ACK 上报失败（租户 ${tenantId}）：${err?.message || err}`);
     }
@@ -223,16 +231,130 @@ async function fetchFromControlPlane(baseUrl: string): Promise<RuntimeBundleDocu
   return doc;
 }
 
+/** B-059：租户级数据平面服务凭证映射（LGCT_DATA_PLANE_TOKENS，JSON tenantId→lgsts_… 令牌）。 */
+export function tenantDataPlaneTokens(): Record<string, string> | null {
+  const raw = String(process.env.LGCT_DATA_PLANE_TOKENS || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('必须是 JSON 对象');
+    }
+    const out: Record<string, string> = {};
+    for (const [tenantId, token] of Object.entries(parsed as Record<string, unknown>)) {
+      const id = String(tenantId || '').trim();
+      const tok = String(token || '').trim();
+      if (!id || !tok) throw new Error('租户或令牌为空');
+      if (!/^lgcts_/.test(tok)) throw new Error(`租户 ${id} 的令牌必须是 lgsts_ 前缀的租户级服务凭证`);
+      out[id] = tok;
+    }
+    return Object.keys(out).length ? out : null;
+  } catch (err: any) {
+    console.error('[tenant-runtime] LGCT_DATA_PLANE_TOKENS 解析失败，回退全局令牌：', err?.message || err);
+    return null;
+  }
+}
+
+/** B-059：每租户独立的拉取状态（文档/ETag/TTL），与全局单文档模式互不影响。 */
+interface TenantRemoteState {
+  doc: RuntimeBundleDocument;
+  etag: string | null;
+  fetchedAt: number;
+}
+const tenantRemote = new Map<string, TenantRemoteState>();
+
+async function fetchScopedForTenant(baseUrl: string, tenantId: string, token: string): Promise<RuntimeBundleDocument> {
+  const headers: Record<string, string> = { accept: 'application/json', authorization: `Bearer ${token}` };
+  const prev = tenantRemote.get(tenantId);
+  if (prev?.etag) headers['if-none-match'] = prev.etag;
+  const res = await fetch(`${baseUrl}/api/v1/runtime-bundles`, {
+    headers,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (res.status === 304 && prev?.doc) return prev.doc;
+  if (!res.ok) throw new Error(`控制平面返回 HTTP ${res.status}`);
+  const doc = validateRuntimeDocument(await res.json(), `控制平面(租户 ${tenantId})`);
+  // fail-closed：租户级凭证被承诺只返回本租户 bundle；发现他人租户即拒绝采用（控制面违约证据）
+  for (const key of Object.keys(doc.bundles)) {
+    if (key !== tenantId) {
+      throw new Error(`控制面为租户 ${tenantId} 返回了他人租户 ${key} 的运行包，拒绝采用`);
+    }
+  }
+  tenantRemote.set(tenantId, { doc, etag: res.headers.get('etag') || null, fetchedAt: Date.now() });
+  return doc;
+}
+
+function mergedPerTenantDocument(): RuntimeBundleDocument {
+  const bundles: Record<string, TenantRuntimeBundle> = {};
+  const versions: Record<string, number> = {};
+  const checksums: Record<string, string> = {};
+  for (const [, st] of tenantRemote) {
+    Object.assign(bundles, st.doc.bundles);
+    Object.assign(versions, st.doc.release_versions || {});
+    Object.assign(checksums, st.doc.release_checksums || {});
+  }
+  return {
+    schema: 'lgct.runtime-bundles/v1',
+    generated_at: new Date().toISOString(),
+    source: 'control-plane',
+    tenant_count: Object.keys(bundles).length,
+    release_versions: versions,
+    release_checksums: checksums,
+    bundles,
+  };
+}
+
+/**
+ * B-059 租户级模式：配置 LGCT_DATA_PLANE_TOKENS 后，每个租户用各自的服务凭证独立拉取
+ * （A-023 契约：租户级凭证只返回本租户 bundle），ETag/304 与 TTL 按租户独立；
+ * 某租户拉取失败保持其上一次有效文档（降级不破坏其他租户）；ACK 用该租户自己的令牌上报。
+ * 未配置映射时保持 B-018/B-055 全局令牌行为完全不变。
+ */
+async function loadPerTenantRuntimeBundles(baseUrl: string, tokens: Record<string, string>): Promise<RuntimeBundleDocument | null> {
+  const ttl = runtimeTtlMs();
+  const jobs: Promise<void>[] = [];
+  for (const [tenantId, token] of Object.entries(tokens)) {
+    const st = tenantRemote.get(tenantId);
+    if (st && Date.now() - st.fetchedAt < ttl) continue;
+    jobs.push((async () => {
+      try {
+        const doc = await fetchScopedForTenant(baseUrl, tenantId, token);
+        // B-055/B-059：采用新文档后异步上报投递确认（用该租户自己的令牌；失败不阻断）
+        void reportAckForDocument(baseUrl, doc, tokens);
+      } catch (err: any) {
+        console.error(`[tenant-runtime] 租户 ${tenantId} 运行包拉取失败，保持降级状态：`, err?.message || err);
+      }
+    })());
+  }
+  if (jobs.length) await Promise.allSettled(jobs);
+  const merged = mergedPerTenantDocument();
+  if (Object.keys(merged.bundles).length) {
+    persistRuntimeDocument(merged);
+    remote = { doc: merged, etag: null, fetchedAt: Date.now(), source: 'control-plane' };
+    return merged;
+  }
+  const fallback = readRuntimeDocument();
+  if (fallback) {
+    remote = { doc: fallback, etag: null, fetchedAt: remote?.fetchedAt ?? 0, source: 'file' };
+    return fallback;
+  }
+  return remote?.doc || null;
+}
+
 /**
  * 加载 runtime bundle 文档（B-018 接口模式）：
  *   1) 配置了 LGCT_CONTROL_PLANE_URL：优先实时拉取（ETag 增量、TTL 节流）；
  *      拉取失败（控制平面不可用）降级到本地缓存文件，仍无则保持上一次有效快照；
+ *      B-059：同时配置 LGCT_DATA_PLANE_TOKENS 时进入租户级模式（每租户各自令牌拉取与 ACK）；
  *   2) 未配置接口：走既有静态文件模式（存量行为不变）。
  * 幂等：TTL 内重复调用直接返回当前文档。
  */
 export async function loadRuntimeBundles(): Promise<RuntimeBundleDocument | null> {
   const baseUrl = String(process.env.LGCT_CONTROL_PLANE_URL || '').trim().replace(/\/+$/, '');
   if (baseUrl) {
+    const tokens = tenantDataPlaneTokens();
+    if (tokens) return loadPerTenantRuntimeBundles(baseUrl, tokens);
     if (remote?.doc && Date.now() - remote.fetchedAt < runtimeTtlMs()) {
       return remote.doc;
     }
