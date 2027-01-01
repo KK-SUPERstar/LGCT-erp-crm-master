@@ -16,7 +16,10 @@ import { consumeInTx, releaseSaleReservationsInTx } from './reservation';
 import { checkSod } from '@/lib/security/sod';
 import { consumeBatchInTx } from './inventory';
 import { deriveReceivable } from './settlement';
-import { beginIdempotency, storeIdempotencyResponse, requestHash } from '@/lib/platform/idempotency';
+import { requestHash } from '@/lib/platform/idempotency';
+import { runBusinessTransaction, buildBusinessTxMeta } from '@/lib/business-integrity/transaction';
+import { assertDocumentTransition } from '@/lib/business-integrity/domain-invariants/document';
+import { postSaleVoucher, postReversalVoucher } from '@/lib/business-integrity/domain-invariants/finance';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 interface Item {
@@ -115,11 +118,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const txLike = { query: async (text: string, params?: any[]) => { const rows = await query(text, params); return { rows, rowCount: rows.length }; } } as any;
   for (const [productId, need] of requested.entries()) {
     let available: number;
-    if (saleWh === 'default') {
-      available = Number((await queryOne(`SELECT "stock" FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`, [productId, tenant]))?.stock) || 0;
-    } else {
-      available = await availableQty(txLike, tenant, productId, saleWh);
-    }
+    // ATP 按仓口径：products.stock 是全仓合计（B-063 与出库/作废语义对齐），
+    // 默认仓可用必须按流水聚合，避免把其他仓的库存超卖给默认仓
+    available = await availableQty(txLike, tenant, productId, saleWh);
     // 活跃预留（硬+软）占用：预留模式按 ATP 口径；普通单同样按承诺口径校验（CAP-GAP-025）
     const resRows = await txLike.query(
       `SELECT COALESCE(SUM("quantity"),0)::numeric(18,4) AS reserved FROM "reservations"
@@ -167,21 +168,17 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     }
   }
 
-  // 平台幂等层（CON-01）：同租户同 Idempotency-Key 同参 → 重放原响应；同键异参 → 409。
-  // 键缺省时直接放行，兼容存量无键客户端。
+  // 平台幂等层（CON-01）：统一由业务事务内核接管（同租户同 Idempotency-Key 同参 → 重放原响应；
+  // 同键异参 → 409；023 平台层存储，键缺省时直接放行，兼容存量无键客户端）。
   const idemKey = String(ctx.req.headers.get('idempotency-key') || '').trim();
-  if (idemKey) {
-    const begin = await beginIdempotency({ tenant, key: idemKey, requestHash: requestHash(body) });
-    if (begin.replay) {
-      return ok(begin.response!.result, begin.response!.message || '销售单创建成功（幂等重放）');
-    }
-    if (begin.conflict) {
-      return fail('幂等键与请求参数不匹配', 409, { code: 'IDEMPOTENCY_CONFLICT' });
-    }
-  }
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: 'create',
+      idempotencyKey: idemKey || null,
+      requestHash: requestHash(body),
+    }), async (tx) => {
       const last = await tx.query(
         `SELECT "number" FROM "sales" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
         [tenant]
@@ -263,19 +260,11 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       );
       const result = created.rows[0];
       const message = `销售单创建成功，合计 ${totalAmount}`;
-      // 幂等结果与业务同事务落库：事务回滚则幂等记录一并回滚，不会留下"成功"假象
-      if (idemKey) {
-        await storeIdempotencyResponse({
-          tenant,
-          key: idemKey,
-          response: { success: true, result, message },
-          tx,
-        });
-      }
+      // 幂等结果由业务事务内核在提交前统一落库：事务回滚则幂等记录一并回滚，不会留下"成功"假象
       return ok(result, message);
     });
   } catch (err: any) {
-    return fail(err.message || '创建销售单失败', err.status || 500);
+    return fail(err.message || '创建销售单失败', err.status || 500, err.detail);
   }
 }
 
@@ -283,7 +272,10 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: `remove:${id}`,
+    }), async (tx, scope) => {
       const sale = await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
@@ -299,6 +291,7 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         [id, tenant]
       );
       if ((upd.rowCount ?? 0) === 0) return ok(null, '销售单已删除，无需重复操作');
+      for (const it of row.items || []) scope.trackProduct(it.product);
 
       // 释放该销售单的活跃预留（CAP-GAP-008 allocation.release_reservation）：作废/删除路径幂等释放
       const releasedReservations = await releaseSaleReservationsInTx(tx, tenant, id, '销售单作废，关联预留释放', ctx.admin._id);
@@ -314,6 +307,7 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
       );
       if (flows.rows.length) {
         for (const f of flows.rows) {
+          scope.trackProduct(f.product);
           const qty = Number(f.quantity) || 0;
           const delta = f.type === 'in' ? -qty : qty;
           // 仓维度：仅默认仓变动过 products.stock；非默认仓只冲销流水
@@ -342,6 +336,7 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         // 无流水兜底：按单据当前明细回补
         for (const it of row.items || []) {
           if (!it.product) continue;
+          scope.trackProduct(it.product);
           await tx.query(
             `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
              WHERE "_id" = $1 AND "tenant_id" = $3`,
@@ -349,10 +344,16 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
           );
         }
       }
+      // 已过账的销售凭证经反向凭证冲销（FIN-02：不得直接修改已过账凭证）
+      const reversed = await postReversalVoucher(tx, { tenant_id: tenant, source_type: 'sale', source_id: id }, {
+        createdBy: ctx.admin._id,
+        memo: `销售单删除，冲销销售凭证 ${row.number || id}`,
+      });
+      scope.trackVoucher(reversed);
       return ok(null, '销售单已删除，库存已回滚');
     });
   } catch (err: any) {
-    return fail(err.message || '删除失败', err.status || 500);
+    return fail(err.message || '删除失败', err.status || 500, err.detail);
   }
 }
 
@@ -366,7 +367,10 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const reason = String(body.reason || '').trim() || '销售单作废';
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: `cancel:${id}`,
+    }), async (tx, scope) => {
       const sale = await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
@@ -374,6 +378,7 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
       const row = sale.rows[0];
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
       if (row.status === 'cancelled') return ok(row, '该销售单已作废，无需重复操作');
+      assertDocumentTransition('sale', row.status, 'cancelled', { saleId: id });
       if (String(row.deliveryStatus || '') === 'confirmed') {
         throw Object.assign(new Error('已出库的销售单不能作废，请走销售退货流程'), { status: 400 });
       }
@@ -397,6 +402,7 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
       );
       if (flows.rows.length) {
         for (const f of flows.rows) {
+          scope.trackProduct(f.product);
           const qty = Number(f.quantity) || 0;
           const delta = f.type === 'in' ? -qty : qty;
           if (String(f.warehouse || 'default') === 'default') {
@@ -416,6 +422,12 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
           [id, tenant]
         );
       }
+      // 如存在历史已过账销售凭证（防御性），经反向凭证冲销（FIN-02）
+      const reversed = await postReversalVoucher(tx, { tenant_id: tenant, source_type: 'sale', source_id: id }, {
+        createdBy: ctx.admin._id,
+        memo: `销售单作废，冲销历史销售凭证 ${row.number || id}`,
+      });
+      scope.trackVoucher(reversed);
       const updated = (await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [id, tenant]
@@ -423,7 +435,7 @@ export async function cancel(ctx: Ctx): Promise<NextResponse> {
       return ok(updated, `销售单已作废${releasedReservations > 0 ? `，释放预留 ${releasedReservations} 条` : ''}`);
     });
   } catch (err: any) {
-    return fail(err.message || '作废失败', err.status || 500);
+    return fail(err.message || '作废失败', err.status || 500, err.detail);
   }
 }
 
@@ -434,7 +446,10 @@ export async function confirm(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: `confirm:${id}`,
+    }), async (tx) => {
       const sale = await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
@@ -442,6 +457,7 @@ export async function confirm(ctx: Ctx): Promise<NextResponse> {
       const row = sale.rows[0];
       if (!row) throw Object.assign(new Error('未找到该销售单'), { status: 404 });
       if (row.status === 'confirmed') return ok(row, '该销售单已确认，无需重复操作');
+      assertDocumentTransition('sale', row.status, 'confirmed', { saleId: id });
       if (row.status === 'cancelled') throw Object.assign(new Error('已作废的销售单不能确认'), { status: 400 });
       if ((row.priceAuditStatus || 'pending') !== 'approved') {
         throw Object.assign(new Error('价格审核未通过，不能确认销售单（请先完成价格审核）'), { status: 400 });
@@ -458,7 +474,7 @@ export async function confirm(ctx: Ctx): Promise<NextResponse> {
       return ok(updated, '销售单已确认');
     });
   } catch (err: any) {
-    return fail(err.message || '确认失败', err.status || 500);
+    return fail(err.message || '确认失败', err.status || 500, err.detail);
   }
 }
 
@@ -561,7 +577,10 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: `priceAudit:${id}`,
+    }), async (tx, scope) => {
       const found = await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
         [id, tenant]
@@ -632,6 +651,7 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
 
         const allPids = new Set([...oldQty.keys(), ...newQty.keys()]);
         for (const pid of allPids) {
+          scope.trackProduct(pid);
           const delta = (oldQty.get(pid) || 0) - (newQty.get(pid) || 0); // 正=回补，负=补扣
           if (Math.abs(delta) < 0.0001) continue;
           const stockUpd = await tx.query(
@@ -683,7 +703,7 @@ export async function priceAudit(ctx: Ctx): Promise<NextResponse> {
       return ok(finalRow.rows[0], status === 'approved' ? '价格审核通过' : '价格审核驳回');
     });
   } catch (err: any) {
-    return fail(err.message || '审核失败', err.status || 500);
+    return fail(err.message || '审核失败', err.status || 500, err.detail);
   }
 }
 
@@ -816,7 +836,10 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: `delivery:${id}`,
+    }), async (tx, scope) => {
       // 行锁 + 事务：出库确认要与作废/退货互斥，历史实现是裸 UPDATE，无存在性与状态校验
       const r = await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
@@ -841,6 +864,7 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
         for (const it of row.items || []) {
           const qty = Number(it.quantity) || 0;
           const wh = String(it.warehouse || 'default');
+          scope.trackProduct(it.product);
           // FIFO 批次拣货（CAP-GAP-005）：仅在存在批次跟踪时按入库日期扣批次成本
           const batchRows = await tx.query(
             `SELECT COUNT(*)::int AS n FROM "batchcosts"
@@ -884,6 +908,16 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
          WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
         [id, ctx.admin._id, tenant]
       );
+      // 出库即收入/成本确认（CAP-GAP-025 扣库时点统一到出库确认）：过账复式总账凭证（FIN-01/03）
+      const voucherId = await postSaleVoucher(tx, {
+        tenantId: tenant,
+        saleId: id,
+        date: row.date ? new Date(row.date) : new Date(),
+        totalAmount: Number(row.totalAmount) || 0,
+        totalCost: Number(row.totalCost) || 0,
+        createdBy: ctx.admin._id,
+      });
+      scope.trackVoucher(voucherId);
       const updated = (await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [id, tenant]
@@ -891,7 +925,7 @@ export async function delivery(ctx: Ctx): Promise<NextResponse> {
       return ok(updated, '出库确认成功');
     });
   } catch (err: any) {
-    return fail(err.message || '出库确认失败', err.status || 500);
+    return fail(err.message || '出库确认失败', err.status || 500, err.detail);
   }
 }
 
@@ -918,7 +952,10 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
     const amount = round2(Number(body.amount));
     if (!amount || amount <= 0) return fail('核销金额必须大于 0');
     try {
-      return await withTransaction(async (tx) => {
+      return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+        entity: 'sale',
+        action: `receivable.settle:${id}`,
+      }), async (tx) => {
         const r = await tx.query(
           `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
           [id, tenant]
@@ -970,7 +1007,7 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
         );
       });
     } catch (err: any) {
-      return fail(err.message || '核销失败', err.status || 500);
+      return fail(err.message || '核销失败', err.status || 500, err.detail);
     }
   }
 
@@ -978,7 +1015,10 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
     // 确认回单
     const status = body.status === 'rejected' || body.action === 'reject' ? 'rejected' : 'confirmed';
     try {
-      return await withTransaction(async (tx) => {
+      return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+        entity: 'sale',
+        action: `receivable.receipt:${id}`,
+      }), async (tx) => {
         // 历史实现是裸 UPDATE：单据不存在也返回成功，且与作废/审核并发时会互相覆盖
         const r = await tx.query(
           `SELECT "receiptStatus" FROM "sales"
@@ -1007,14 +1047,17 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
         return ok(row, status === 'confirmed' ? '回单已确认' : '回单已驳回');
       });
     } catch (err: any) {
-      return fail(err.message || '回单确认失败', err.status || 500);
+      return fail(err.message || '回单确认失败', err.status || 500, err.detail);
     }
   }
 
   // 默认：确认应收（与审批中心 decide 同口径：自审隔离 + 幂等 + 行锁）
   const wantStatus = body.status === 'rejected' || body.action === 'reject' ? 'rejected' : 'confirmed';
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'sale',
+      action: `receivable.confirm:${id}`,
+    }), async (tx) => {
       const r = await tx.query(
         `SELECT "receivableStatus", "createdBy" FROM "sales"
          WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
@@ -1048,6 +1091,6 @@ export async function receivable(ctx: Ctx): Promise<NextResponse> {
       return ok(updated.rows[0], wantStatus === 'confirmed' ? '应收已确认' : '应收已驳回');
     });
   } catch (err: any) {
-    return fail(err.message || '操作失败', err.status || 500);
+    return fail(err.message || '操作失败', err.status || 500, err.detail);
   }
 }

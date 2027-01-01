@@ -610,6 +610,387 @@ const MIGRATIONS = [
          ON "idempotency_keys" ("expires_at")`,
     ],
   },
+  {
+    version: '024_business_integrity',
+    label: '业务不变量内核：注册/策略/审计/对账/总账凭证与数据库约束（B-063；幂等复用 023 不另建 bi 表）',
+    sqls: [
+      `CREATE TABLE IF NOT EXISTS "bi_invariants" (
+        "code" VARCHAR(16) NOT NULL PRIMARY KEY,
+        "name" VARCHAR(128) NOT NULL,
+        "category" VARCHAR(32) NOT NULL,
+        "core" BOOLEAN NOT NULL DEFAULT true,
+        "version" VARCHAR(16) NOT NULL DEFAULT '1.0.0',
+        "description" TEXT NOT NULL DEFAULT '',
+        "enforcement_layers" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "scope_modules" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'enforced',
+        "gap_reason" TEXT,
+        "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS "bi_invariant_versions" (
+        "id" BIGSERIAL PRIMARY KEY,
+        "invariant_code" VARCHAR(16) NOT NULL REFERENCES "bi_invariants" ("code") ON DELETE RESTRICT,
+        "version" VARCHAR(16) NOT NULL,
+        "rules" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "published_by" VARCHAR(128),
+        "published_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "uq_bi_invariant_version" UNIQUE ("invariant_code", "version")
+      )`,
+      `CREATE TABLE IF NOT EXISTS "bi_tenant_policies" (
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "invariant_code" VARCHAR(16) NOT NULL REFERENCES "bi_invariants" ("code") ON DELETE RESTRICT,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "config" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "updated_by" VARCHAR(128),
+        "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY ("tenant_id", "invariant_code")
+      )`,
+      `CREATE TABLE IF NOT EXISTS "bi_execution_log" (
+        "id" BIGSERIAL PRIMARY KEY,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'unknown',
+        "invariant_code" VARCHAR(16) NOT NULL,
+        "entity" VARCHAR(64),
+        "action" VARCHAR(128),
+        "actor_id" VARCHAR(128),
+        "request_id" VARCHAR(128),
+        "status" VARCHAR(16) NOT NULL DEFAULT 'pass',
+        "message" TEXT,
+        "detail" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_bi_execution_tenant_time" ON "bi_execution_log" ("tenant_id", "created_at" DESC)`,
+      `CREATE INDEX IF NOT EXISTS "idx_bi_execution_invariant" ON "bi_execution_log" ("invariant_code", "status")`,
+      `CREATE TABLE IF NOT EXISTS "bi_audit_violations" (
+        "id" BIGSERIAL PRIMARY KEY,
+        "tenant_id" VARCHAR(64) NOT NULL DEFAULT 'unknown',
+        "invariant_code" VARCHAR(16) NOT NULL,
+        "entity" VARCHAR(64),
+        "action" VARCHAR(128),
+        "actor_id" VARCHAR(128),
+        "request_id" VARCHAR(128),
+        "message" TEXT NOT NULL,
+        "detail" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_bi_violations_tenant_time" ON "bi_audit_violations" ("tenant_id", "created_at" DESC)`,
+      `CREATE TABLE IF NOT EXISTS "bi_reconciliation_runs" (
+        "_id" BIGSERIAL PRIMARY KEY,
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "scope" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "status" VARCHAR(16) NOT NULL,
+        "findings" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "summary" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "started_at" TIMESTAMPTZ NOT NULL,
+        "finished_at" TIMESTAMPTZ NOT NULL,
+        "triggered_by" VARCHAR(128)
+      )`,
+      `CREATE TABLE IF NOT EXISTS "bi_migration_issues" (
+        "id" BIGSERIAL PRIMARY KEY,
+        "migration_version" VARCHAR(64) NOT NULL DEFAULT '024_business_integrity',
+        "check_name" VARCHAR(128) NOT NULL,
+        "table_name" VARCHAR(128) NOT NULL,
+        "violation_count" BIGINT NOT NULL DEFAULT 0,
+        "sample_ids" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        "repair_hint" TEXT NOT NULL DEFAULT '',
+        "resolved" BOOLEAN NOT NULL DEFAULT false,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS "bi_outbox_events" (
+        "id" BIGSERIAL PRIMARY KEY,
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "event_type" VARCHAR(128) NOT NULL,
+        "aggregate_type" VARCHAR(64) NOT NULL,
+        "aggregate_id" VARCHAR(64) NOT NULL,
+        "payload" JSONB NOT NULL DEFAULT '{}'::jsonb,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'pending',
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "dispatched_at" TIMESTAMPTZ
+      )`,
+      `CREATE TABLE IF NOT EXISTS "fin_accounting_periods" (
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "period" VARCHAR(7) NOT NULL,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'open',
+        "closed_at" TIMESTAMPTZ,
+        "closed_by" VARCHAR(128),
+        PRIMARY KEY ("tenant_id", "period"),
+        CONSTRAINT "ck_fin_period_status" CHECK ("status" IN ('open','closed'))
+      )`,
+      `CREATE TABLE IF NOT EXISTS "fin_vouchers" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "voucher_no" VARCHAR(64) NOT NULL,
+        "voucher_date" DATE NOT NULL,
+        "period" VARCHAR(7) NOT NULL,
+        "status" VARCHAR(16) NOT NULL DEFAULT 'draft',
+        "source_type" VARCHAR(32) NOT NULL,
+        "source_id" VARCHAR(64) NOT NULL,
+        "memo" TEXT,
+        "created_by" VARCHAR(128),
+        "posted_at" TIMESTAMPTZ,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "ck_fin_voucher_status" CHECK ("status" IN ('draft','posted','void'))
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "uq_fin_voucher_source_active"
+       ON "fin_vouchers" ("tenant_id", "source_type", "source_id") WHERE "status" <> 'void'`,
+      `CREATE INDEX IF NOT EXISTS "idx_fin_voucher_tenant_period" ON "fin_vouchers" ("tenant_id", "period", "status")`,
+      `CREATE TABLE IF NOT EXISTS "fin_voucher_lines" (
+        "_id" VARCHAR(64) NOT NULL PRIMARY KEY,
+        "voucher_id" VARCHAR(64) NOT NULL REFERENCES "fin_vouchers" ("_id") ON DELETE RESTRICT,
+        "tenant_id" VARCHAR(64) NOT NULL,
+        "line_no" INTEGER NOT NULL,
+        "account_code" VARCHAR(32) NOT NULL,
+        "account_name" VARCHAR(128) NOT NULL DEFAULT '',
+        "debit" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "credit" NUMERIC(18,4) NOT NULL DEFAULT 0,
+        "memo" TEXT,
+        CONSTRAINT "ck_fin_line_debit_nonnegative" CHECK ("debit" >= 0),
+        CONSTRAINT "ck_fin_line_credit_nonnegative" CHECK ("credit" >= 0),
+        CONSTRAINT "ck_fin_line_not_both_zero" CHECK ("debit" > 0 OR "credit" > 0),
+        CONSTRAINT "uq_fin_voucher_line_no" UNIQUE ("voucher_id", "line_no")
+      )`,
+      `CREATE INDEX IF NOT EXISTS "idx_fin_lines_voucher" ON "fin_voucher_lines" ("voucher_id")`,
+
+      // 统一写入 13 条业务不变量，gap/partial 如实标注（B-063 分阶段接线口径），不伪造覆盖率
+      `INSERT INTO "bi_invariants" ("code","name","category","core","version","description","enforcement_layers","scope_modules","status","gap_reason") VALUES
+        ('INV-01','不允许超出策略规定的可用库存','inventory',true,'1.0.0','原子条件扣减 + CHECK(stock>=0) NOT VALID 强制新写入','["db.constraint","precheck","atomic.conditional-update","commit-check"]','["inventory","sale","salesreturn","purchasereturn"]','enforced',NULL),
+        ('INV-02','库存余额与库存流水一致','inventory',true,'1.0.0','事务提交前核对 products.stock 与未删除 inventories 流水净额；周期对账发现历史差异','["commit-check","reconciliation"]','["inventory","sale"]','enforced',NULL),
+        ('FIN-01','每张会计凭证借贷平衡','finance',true,'1.0.0','过账服务校验 + PostgreSQL 触发器过账时再次校验借贷平衡','["service.check","db.trigger","reconciliation"]','["sale"]','partial','总账凭证模型已上线：销售链路实线（出库过账/删除冲销 + 触发器兜底 + 提交前核对 + 周期对账）；采购/收付款/发票/退货的凭证接线在后续板块。'),
+        ('FIN-02','已过账凭证不得直接修改','finance',true,'1.0.0','触发器禁止修改/删除 posted 凭证及分录；冲销只能反向凭证','["db.trigger","reversal-voucher"]','["sale"]','partial','触发器与反向凭证冲销已上线（销售链路实线）；其余模块凭证接线在后续板块。'),
+        ('FIN-03','已关闭会计期间禁止擅自记账','finance',true,'1.0.0','过账前检查期间状态 + 数据库触发器拒绝关账期间过账','["service.check","db.trigger"]','["sale"]','partial','服务检查 + 触发器已上线（销售链路实线）；其余模块凭证接线在后续板块。'),
+        ('PUR-01','收货数量不得突破允许的采购数量','procurement',true,'1.0.0','收货前置校验数量合法且不超订单；退货按原采购数量减已退数量校验可退上限','["precheck","state-machine","row-lock"]','["purchase","purchasereturn"]','partial','main 既有收货/退货前置校验继续生效；内核事务接线在后续板块。'),
+        ('SAL-01','出库/退货数量不得突破允许的订单数量','sales',true,'1.0.0','原子库存条件更新 + 退货事务内按已售减已退校验可退上限','["precheck","atomic.conditional-update","row-lock"]','["sale","salesreturn"]','enforced',NULL),
+        ('DOC-01','单据状态流转必须合法','document',true,'1.0.0','统一状态机校验单据合法状态及迁移，非法流转拒绝并审计','["state-machine","row-lock","audit"]','["sale"]','partial','sale 全路径状态机已接线；purchase/invoice/payment/paymentout/salesreturn/approval 接线在后续板块。'),
+        ('MFG-01','生产投入产出符合损耗与计量规则','manufacturing',true,'1.0.0','预留：当前 ERP 尚无生产工单/BOM 模块','["contract.reserved"]','["manufacturing"]','gap','main 没有生产制造模块；不伪造执行结果。'),
+        ('QMS-01','不合格物料不得违规进入可用库存','quality',true,'1.0.0','预留：当前 ERP 尚无质检/批次检验模块','["contract.reserved"]','["quality"]','gap','main 没有质检/批次检验模块；不伪造执行结果。'),
+        ('TEN-01','禁止跨租户访问业务数据','tenant',true,'1.0.0','认证租户解析 + 写入/行锁/更新 SQL 强制 tenant_id 条件','["authenticated-context","sql.tenant-predicate","row-lock","audit"]','["sale","purchase","inventory","invoice","payment","paymentout","salesreturn","purchasereturn","product","client","supplier","quote","pricing","supplierprice"]','enforced',NULL),
+        ('CON-01','重复请求不得导致重复扣款或出库','idempotency',true,'1.0.0','统一幂等存储 idempotency_keys（023 平台层）；同租户同键同参只执行一次并重放响应','["idempotency-table","transactional-response-cache","unique-key","tenant-policy.requiredIn"]','["sale","inventory"]','partial','幂等统一走 023 平台层（不另建 bi_idempotency_keys 双表）；sale/inventory 已在内核事务级接入；其余模块与前端自动注入在后续板块。'),
+        ('WF-01','不得绕过强制审批节点','workflow',true,'1.0.0','采购收货必须已审核通过，未审批收货被拒绝','["workflow-guard","state-machine","row-lock"]','["purchase","sale"]','partial','采购收货强制审核门禁由 main 既有校验生效；销售流程模板 mandatory 动作运行期强制与内核接线在后续板块。')
+       ON CONFLICT ("code") DO NOTHING`,
+      `INSERT INTO "bi_invariant_versions" ("invariant_code","version","rules","published_by")
+       SELECT "code", "version", jsonb_build_object('core', "core", 'status', "status", 'enforcementLayers', "enforcement_layers", 'scopeModules', "scope_modules"), 'migration-024'
+         FROM "bi_invariants"
+       ON CONFLICT ("invariant_code","version") DO NOTHING`,
+
+      // 核心不变量不可被租户策略关闭
+      `CREATE OR REPLACE FUNCTION "bi_guard_core_policy"() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF NEW."enabled" = false AND EXISTS (
+           SELECT 1 FROM "bi_invariants" WHERE "code" = NEW."invariant_code" AND "core" = true
+         ) THEN
+           RAISE EXCEPTION '核心不变量 % 不允许被租户策略关闭', NEW."invariant_code" USING ERRCODE = '23514';
+         END IF;
+         RETURN NEW;
+       END $$`,
+      `DROP TRIGGER IF EXISTS "trg_bi_guard_core_policy" ON "bi_tenant_policies"`,
+      `CREATE TRIGGER "trg_bi_guard_core_policy" BEFORE INSERT OR UPDATE ON "bi_tenant_policies"
+       FOR EACH ROW EXECUTE FUNCTION "bi_guard_core_policy"()`,
+
+      // 财务总账触发器：借贷平衡、过账后不可改、关账期间禁止过账
+      `CREATE OR REPLACE FUNCTION "fin_assert_voucher_balanced"(p_voucher_id varchar) RETURNS void LANGUAGE plpgsql AS $$
+       DECLARE v_debit numeric; v_credit numeric;
+       BEGIN
+         SELECT COALESCE(SUM("debit"),0), COALESCE(SUM("credit"),0)
+           INTO v_debit, v_credit FROM "fin_voucher_lines" WHERE "voucher_id" = p_voucher_id;
+         IF v_debit <> v_credit OR v_debit <= 0 THEN
+           RAISE EXCEPTION '会计凭证 % 借贷不平衡: 借=% 贷=%', p_voucher_id, v_debit, v_credit USING ERRCODE = '23514';
+         END IF;
+       END $$`,
+      `CREATE OR REPLACE FUNCTION "fin_voucher_balance_trigger"() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF NEW."status" = 'posted' THEN
+           PERFORM "fin_assert_voucher_balanced"(NEW."_id");
+         END IF;
+         RETURN NEW;
+       END $$`,
+      `DROP TRIGGER IF EXISTS "trg_fin_voucher_balance" ON "fin_vouchers"`,
+      `CREATE TRIGGER "trg_fin_voucher_balance" AFTER INSERT OR UPDATE OF "status" ON "fin_vouchers"
+       FOR EACH ROW EXECUTE FUNCTION "fin_voucher_balance_trigger"()`,
+      `CREATE OR REPLACE FUNCTION "fin_voucher_lines_balance_trigger"() RETURNS trigger LANGUAGE plpgsql AS $$
+       DECLARE v_id varchar; v_status varchar;
+       BEGIN
+         v_id := COALESCE(NEW."voucher_id", OLD."voucher_id");
+         SELECT "status" INTO v_status FROM "fin_vouchers" WHERE "_id" = v_id;
+         IF v_status = 'posted' THEN
+           PERFORM "fin_assert_voucher_balanced"(v_id);
+         END IF;
+         RETURN NULL;
+       END $$`,
+      `DROP TRIGGER IF EXISTS "trg_fin_lines_balance" ON "fin_voucher_lines"`,
+      `CREATE CONSTRAINT TRIGGER "trg_fin_lines_balance" AFTER INSERT OR UPDATE OR DELETE ON "fin_voucher_lines"
+       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "fin_voucher_lines_balance_trigger"()`,
+      `CREATE OR REPLACE FUNCTION "fin_block_posted_voucher"() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF OLD."status" = 'posted' THEN
+           RAISE EXCEPTION '已过账凭证 % 不得直接修改或删除，请通过反向凭证冲销', OLD."voucher_no" USING ERRCODE = '23514';
+         END IF;
+         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+         RETURN NEW;
+       END $$`,
+      `DROP TRIGGER IF EXISTS "trg_fin_block_posted_voucher" ON "fin_vouchers"`,
+      `CREATE TRIGGER "trg_fin_block_posted_voucher" BEFORE UPDATE OR DELETE ON "fin_vouchers"
+       FOR EACH ROW EXECUTE FUNCTION "fin_block_posted_voucher"()`,
+      `CREATE OR REPLACE FUNCTION "fin_block_posted_lines"() RETURNS trigger LANGUAGE plpgsql AS $$
+       DECLARE v_id varchar; v_status varchar;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN v_id := NEW."voucher_id"; ELSE v_id := OLD."voucher_id"; END IF;
+         SELECT "status" INTO v_status FROM "fin_vouchers" WHERE "_id" = v_id;
+         IF v_status IN ('posted','void') THEN
+           RAISE EXCEPTION '凭证 % 已过账，禁止新增/修改/删除分录', v_id USING ERRCODE = '23514';
+         END IF;
+         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+         RETURN NEW;
+       END $$`,
+      `DROP TRIGGER IF EXISTS "trg_fin_block_posted_lines" ON "fin_voucher_lines"`,
+      `CREATE TRIGGER "trg_fin_block_posted_lines" BEFORE INSERT OR UPDATE OR DELETE ON "fin_voucher_lines"
+       FOR EACH ROW EXECUTE FUNCTION "fin_block_posted_lines"()`,
+      `CREATE OR REPLACE FUNCTION "fin_period_guard_trigger"() RETURNS trigger LANGUAGE plpgsql AS $$
+       DECLARE v_period_status varchar;
+       BEGIN
+         IF NEW."status" = 'posted' THEN
+           SELECT "status" INTO v_period_status FROM "fin_accounting_periods"
+            WHERE "tenant_id" = NEW."tenant_id" AND "period" = NEW."period" LIMIT 1;
+           IF v_period_status = 'closed' THEN
+             RAISE EXCEPTION '会计期间 % 已关闭，禁止过账', NEW."period" USING ERRCODE = '23514';
+           END IF;
+         END IF;
+         RETURN NEW;
+       END $$`,
+      `DROP TRIGGER IF EXISTS "trg_fin_period_guard" ON "fin_vouchers"`,
+      `CREATE TRIGGER "trg_fin_period_guard" BEFORE INSERT OR UPDATE OF "status" ON "fin_vouchers"
+       FOR EACH ROW EXECUTE FUNCTION "fin_period_guard_trigger"()`,
+
+      // 数据库级 CHECK 约束以 NOT VALID 添加：对历史脏数据不阻断迁移且不修改现有数据，
+      // 但对所有新写入/更新立即生效；历史脏数据由 bi_migration_issues 与周期对账列出修复。
+      `DO $$ BEGIN
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_products_stock_nonnegative') THEN
+           ALTER TABLE "products" ADD CONSTRAINT "ck_products_stock_nonnegative" CHECK (COALESCE("stock",0) >= 0) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_inventories_quantity_positive') THEN
+           ALTER TABLE "inventories" ADD CONSTRAINT "ck_inventories_quantity_positive" CHECK ("quantity" > 0) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_sales_amounts_nonnegative') THEN
+           ALTER TABLE "sales" ADD CONSTRAINT "ck_sales_amounts_nonnegative" CHECK (COALESCE("totalAmount",0) >= 0 AND COALESCE("paidAmount",0) >= 0 AND COALESCE("returnDeducted",0) >= 0) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_sales_paid_within_total') THEN
+           ALTER TABLE "sales" ADD CONSTRAINT "ck_sales_paid_within_total" CHECK (COALESCE("paidAmount",0) <= COALESCE("totalAmount",0) - COALESCE("returnDeducted",0) + 0.01) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_purchases_amounts_nonnegative') THEN
+           ALTER TABLE "purchases" ADD CONSTRAINT "ck_purchases_amounts_nonnegative" CHECK (COALESCE("totalAmount",0) >= 0 AND COALESCE("paidAmount",0) >= 0 AND COALESCE("returnedAmount",0) >= 0) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_purchases_paid_within_total') THEN
+           ALTER TABLE "purchases" ADD CONSTRAINT "ck_purchases_paid_within_total" CHECK (COALESCE("paidAmount",0) <= COALESCE("totalAmount",0) - COALESCE("returnedAmount",0) + 0.01) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_payments_amount_positive') THEN
+           ALTER TABLE "payments" ADD CONSTRAINT "ck_payments_amount_positive" CHECK ("amount" > 0) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_paymentouts_amount_positive') THEN
+           ALTER TABLE "paymentouts" ADD CONSTRAINT "ck_paymentouts_amount_positive" CHECK ("amount" > 0) NOT VALID;
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_invoices_amounts_nonnegative') THEN
+           ALTER TABLE "invoices" ADD CONSTRAINT "ck_invoices_amounts_nonnegative" CHECK (COALESCE("total",0) >= 0 AND COALESCE("credit",0) >= 0) NOT VALID;
+         END IF;
+       END $$`,
+
+      // 历史脏数据只检测、不修改；输出修复线索
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'products.negative_stock','products',COUNT(*),'核对负库存商品对应出库流水，补做盘点入库或冲销错误出库后再 VALIDATE ck_products_stock_nonnegative'
+         FROM "products" WHERE COALESCE("stock",0) < 0 HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'products.stock_vs_ledger','products',COUNT(*),'按 inventories 未删除流水重算 stock，确认期初/历史迁移差异后生成修复凭证与盘点调整单'
+         FROM (
+           SELECT p."_id"
+             FROM "products" p
+             LEFT JOIN LATERAL (
+               SELECT SUM(CASE WHEN i."type" = 'in' THEN i."quantity" ELSE -i."quantity" END) AS net
+                 FROM "inventories" i
+                WHERE i."product" = p."_id" AND i."removed" = false
+             ) l ON true
+            WHERE p."removed" = false AND ABS(COALESCE(p."stock",0) - COALESCE(l.net,0)) > 0.0001
+         ) x HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'sales.overpaid','sales',COUNT(*),'核对收款流水与退货冲减，冲销超额收款后再 VALIDATE ck_sales_paid_within_total'
+         FROM "sales" WHERE "removed" = false AND COALESCE("paidAmount",0) > COALESCE("totalAmount",0) - COALESCE("returnDeducted",0) + 0.01 HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'purchases.overpaid','purchases',COUNT(*),'核对付款流水与采购退货，冲销超额付款后再 VALIDATE ck_purchases_paid_within_total'
+         FROM "purchases" WHERE "removed" = false AND COALESCE("paidAmount",0) > COALESCE("totalAmount",0) - COALESCE("returnedAmount",0) + 0.01 HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'inventories.nonpositive_quantity','inventories',COUNT(*),'定位零/负数量库存流水，按原始单据更正或作废后 VALIDATE ck_inventories_quantity_positive'
+         FROM "inventories" WHERE COALESCE("quantity",0) <= 0 HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'inventories.orphan_source','inventories',COUNT(*),'库存流水来源单据缺失：核对软删/迁移记录，补建来源单或标记流水 removed=true（保留审计）'
+         FROM "inventories" inv
+        WHERE inv."removed" = false AND inv."sourceType" IS NOT NULL AND inv."sourceId" IS NOT NULL
+          AND (
+            (inv."sourceType" IN ('sale','saleAudit') AND NOT EXISTS (SELECT 1 FROM "sales" s WHERE s."_id" = inv."sourceId"))
+            OR (inv."sourceType" = 'purchase' AND NOT EXISTS (SELECT 1 FROM "purchases" p WHERE p."_id" = inv."sourceId"))
+            OR (inv."sourceType" = 'saleReturn' AND NOT EXISTS (SELECT 1 FROM "salesreturns" r WHERE r."_id" = inv."sourceId"))
+            OR (inv."sourceType" = 'purchaseReturn' AND NOT EXISTS (SELECT 1 FROM "purchasereturns" r WHERE r."_id" = inv."sourceId"))
+          ) HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'payments.nonpositive_amount','payments',COUNT(*),'核对收款记录金额，作废错误记录或补正金额后再 VALIDATE ck_payments_amount_positive'
+         FROM "payments" WHERE COALESCE("amount",0) <= 0 HAVING COUNT(*) > 0`,
+      `INSERT INTO "bi_migration_issues" ("check_name","table_name","violation_count","repair_hint")
+       SELECT 'paymentouts.nonpositive_amount','paymentouts',COUNT(*),'核对付款记录金额，作废错误记录或补正金额后再 VALIDATE ck_paymentouts_amount_positive'
+         FROM "paymentouts" WHERE COALESCE("amount",0) <= 0 HAVING COUNT(*) > 0`,
+    ],
+  },
+  {
+    version: '025_tenant_scoped_document_numbers',
+    label: '销售/采购单号唯一约束改为租户内唯一，支持各租户独立单号序列（B-063）',
+    sqls: [
+      `DO $$
+       BEGIN
+         IF EXISTS (
+           SELECT 1 FROM "sales"
+            WHERE "removed" = false
+            GROUP BY "tenant_id", "number"
+           HAVING COUNT(*) > 1
+         ) THEN
+           RAISE WARNING 'sales.tenant_id+number has duplicates, skip tenant-scoped uq_sales_number';
+         ELSE
+           DROP INDEX IF EXISTS "uq_sales_number";
+           EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS "uq_sales_number" ON "sales" ("tenant_id", "number") WHERE "removed" = false';
+         END IF;
+       END $$`,
+      `DO $$
+       BEGIN
+         IF EXISTS (
+           SELECT 1 FROM "purchases"
+            WHERE "removed" = false
+            GROUP BY "tenant_id", "number"
+           HAVING COUNT(*) > 1
+         ) THEN
+           RAISE WARNING 'purchases.tenant_id+number has duplicates, skip tenant-scoped uq_purchases_number';
+         ELSE
+           DROP INDEX IF EXISTS "uq_purchases_number";
+           EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS "uq_purchases_number" ON "purchases" ("tenant_id", "number") WHERE "removed" = false';
+         END IF;
+       END $$`,
+      `CREATE INDEX IF NOT EXISTS "idx_sales_tenant_number" ON "sales" ("tenant_id", "number")`,
+      `CREATE INDEX IF NOT EXISTS "idx_purchases_tenant_number" ON "purchases" ("tenant_id", "number")`,
+    ],
+  },
+  {
+    version: '026_tenant_scoped_product_barcode',
+    label: '商品条码唯一约束改为租户内唯一（B-063；主数据/报价租户隔离范围已并入 024 种子）',
+    sqls: [
+      `DO $$
+       BEGIN
+         IF EXISTS (
+           SELECT 1 FROM "products"
+            WHERE "removed" = false AND "barcode" IS NOT NULL
+            GROUP BY "tenant_id", "barcode"
+           HAVING COUNT(*) > 1
+         ) THEN
+           RAISE WARNING 'products.tenant_id+barcode has duplicates, skip tenant-scoped uq_products_barcode';
+         ELSE
+           DROP INDEX IF EXISTS "uq_products_barcode";
+           EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS "uq_products_barcode" ON "products" ("tenant_id", "barcode") WHERE "removed" = false AND "barcode" IS NOT NULL';
+         END IF;
+       END $$`,
+    ],
+  },
 ];
 
 /* ============================================================

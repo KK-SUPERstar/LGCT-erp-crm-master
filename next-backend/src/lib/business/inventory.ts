@@ -9,6 +9,9 @@ import { resolveTenant } from '@/lib/db/tenant';
 import { genId, round2, round4 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
+import { runBusinessTransaction, buildBusinessTxMeta, assertRequestIdempotencyPolicy } from '@/lib/business-integrity/transaction';
+import { requestHash } from '@/lib/platform/idempotency';
+import { BusinessIntegrityError } from '@/lib/business-integrity/types';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /** 按 (商品, 仓) 聚合可用库存：入库加、出库减（默认仓与 products.stock 一致）。
@@ -34,7 +37,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   const wh = String(warehouse || 'default').trim() || 'default';
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'inventory',
+      action: 'create',
+      idempotencyKey: ctx.req.headers.get('idempotency-key')?.trim() || ctx.req.headers.get('x-idempotency-key')?.trim() || null,
+      requestHash: requestHash(body),
+    }), async (tx, scope) => {
+      scope.trackProduct(product);
       const cur = await tx.query(
         `SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [product, tenant]
@@ -49,24 +58,32 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
             [product, qty, tenant]
           );
         } else {
-          // 非默认仓：products.stock 不变（它是默认仓合计），库存只在流水表按仓聚合
+          // 非默认仓：仓库存在性校验后同样变动 products.stock——
+          // 库存口径与出库/作废路径对齐为「全仓合计」（B-063 统一口径，INV-02 提交前核对可用）
           const whRow = await tx.query(
             `SELECT 1 FROM "warehouses" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false LIMIT 1`,
             [wh, tenant]
           );
           if (!whRow.rows.length) throw Object.assign(new Error(`仓库不存在：${wh}`), { status: 404 });
+          await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+             WHERE "_id" = $1 AND "tenant_id" = $3`,
+            [product, qty, tenant]
+          );
         }
       } else if (type === 'out') {
         // 可用库存统一口径：只认按仓聚合的可用量（默认仓与 products.stock 一致，兼容旧行为）
         const available = await availableQty(tx, tenant, product, wh);
-        if (available < qty) throw Object.assign(new Error(`可用库存不足，仓「${wh}」当前可用 ${available}，需要 ${qty}`), { status: 202 });
-        if (wh === 'default') {
-          const r = await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-             WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-            [product, qty, tenant]
-          );
-          if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`库存不足，当前库存为 ${cur.rows[0].stock || 0}`), { status: 202 });
+        if (available < qty) {
+          throw new BusinessIntegrityError(`可用库存不足（INV-01），仓「${wh}」当前可用 ${available}，需要 ${qty}`, { status: 202, invariantCode: 'INV-01', detail: { tenant, product, wh, available, requested: qty } });
+        }
+        const r = await tx.query(
+          `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+           WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+          [product, qty, tenant]
+        );
+        if ((r.rowCount ?? 0) === 0) {
+          throw new BusinessIntegrityError(`库存不足（INV-01），当前库存为 ${cur.rows[0].stock || 0}`, { status: 202, invariantCode: 'INV-01', detail: { tenant, product, stock: cur.rows[0].stock, requested: qty } });
         }
       } else {
         throw Object.assign(new Error('无效的库存类型'), { status: 202 });
@@ -96,6 +113,10 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
   const type = body.type === 'out' ? 'out' : 'in';
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
 
+  // 入口级幂等策略（CON-01）：租户策略 requiredIn 含 inventory 时，缺键直接拒绝；
+  // 批量导入按行提交，行事务 skipIdempotencyEnforcement（整体幂等未覆盖，按行执行）
+  await assertRequestIdempotencyPolicy(ctx);
+
   const created: string[] = [];
   const failures: { row: number; barcode: string; reason: string }[] = [];
   let autoCreatedProducts = 0;
@@ -114,7 +135,11 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
     if (qty > 100000) { failures.push({ row: i + 1, barcode, reason: '单行数量超过上限 100000' }); continue; }
 
     try {
-      await withTransaction(async (tx) => {
+      await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+        entity: 'inventory',
+        action: 'bulkCreate',
+        skipIdempotencyEnforcement: true,
+      }), async (tx, scope) => {
         const dup = await tx.query(
           `SELECT count(*)::int AS c FROM "products"
            WHERE "barcode" = $1 AND "removed" = false AND "tenant_id" = $2`,
@@ -141,6 +166,7 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
           product = { _id: pid, stock: 0, reserved: 0 };
           autoCreatedProducts++;
         }
+        scope.trackProduct(product._id);
 
         const wh = whOf(item);
         if (type === 'in' && wh !== 'default') {
@@ -169,17 +195,23 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
                WHERE "_id" = $1 AND "tenant_id" = $3`,
               [product._id, qty, tenant]
             );
-          }
-        } else {
-          const available = await availableQty(tx, tenant, product._id, wh);
-          if (available < qty) throw Object.assign(new Error(`可用库存不足，仓「${wh}」可用 ${available}，需要 ${qty}`), { status: 202 });
-          if (wh === 'default') {
+          } else {
+            // 非默认仓同样计入 products.stock（B-063 统一口径：全仓合计，与出库/作废一致）
             await tx.query(
-              `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+              `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
                WHERE "_id" = $1 AND "tenant_id" = $3`,
               [product._id, qty, tenant]
             );
           }
+        } else {
+          const available = await availableQty(tx, tenant, product._id, wh);
+          if (available < qty) throw Object.assign(new Error(`可用库存不足，仓「${wh}」可用 ${available}，需要 ${qty}`), { status: 202 });
+          const r = await tx.query(
+            `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+             WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+            [product._id, qty, tenant]
+          );
+          if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`库存不足，仓「${wh}」可用 ${available}，需要 ${qty}`), { status: 202 });
         }
 
         const invId = genId();
