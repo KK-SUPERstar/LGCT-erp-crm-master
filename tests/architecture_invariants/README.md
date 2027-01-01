@@ -38,6 +38,13 @@ $env:ERP_DATABASE='postgresql://postgres@127.0.0.1:55433/lgct_erp'; python -m py
 - `next-backend/src/lib/business/inventory.ts:441`、`:444`（涉及 `inventories`）
 - `next-backend/src/lib/business/match.ts:161`（涉及 `purchases`）
 
+## 目录内不要放 conftest.py
+
+`_invariants.py` 的 import 路径由各测试文件（以及 `_regen.py`）在文件头用 `sys.path` 引导自行解决。
+**不要**在这里放 `conftest.py`：pytest 会把它当作顶层模块 `conftest` 加载，从而遮蔽
+`tests/conftest.py`，让 `tests/` 下其余用例在 collection 阶段报
+`cannot import name 'create_product' from 'conftest'`。
+
 ## 其余五组在哪里
 
 `capability_completeness`、`api_contract`、`frontend_coverage`、`policy_enforcement`、

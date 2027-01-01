@@ -10,11 +10,20 @@
 from __future__ import annotations
 
 import re
+import sys
 import warnings
+from pathlib import Path
 
 import pytest
 
-import _invariants as inv
+# 本组按目录分层，pytest 默认只加测试文件自身目录，这里显式把上级（含 _invariants.py）
+# 加入 import 路径。注意不要用 conftest.py 做这件事：那会让 `import conftest` 命中
+# 本目录而遮蔽 tests/conftest.py，导致其余用例 collection 失败。
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+import _invariants as inv  # noqa: E402
 
 pytestmark = [pytest.mark.invariants]
 
