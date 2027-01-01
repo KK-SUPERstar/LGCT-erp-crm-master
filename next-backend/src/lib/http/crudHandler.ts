@@ -111,7 +111,16 @@ const GENERIC_UPDATE_DENIED = new Set([
   'inventory', 'quote', 'supplierprice', 'pricechange',
 ]);
 
+/**
+ * 通用 create 禁止的实体：这些表必须经专用事务接口写入，
+ * 以便在写入前对商品/供应商加 FOR SHARE 锁定（引用锁定协议 L-1，与删除侧 FOR UPDATE 互斥）并做引用校验。
+ */
+const GENERIC_CREATE_DENIED = new Set(['pricechange']);
+
 export async function handleCreate(ctx: Ctx) {
+  if (GENERIC_CREATE_DENIED.has(ctx.entity)) {
+    return fail('该实体不支持通用创建，请使用专用业务接口（如 pricing/adjust）', 403);
+  }
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, ctx.meta.writable);
   if (badField) {
