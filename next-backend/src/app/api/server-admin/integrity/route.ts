@@ -56,7 +56,7 @@ export async function GET(req: NextRequest) {
       case 'migration_issues':
         return ok(await query(`SELECT * FROM "bi_migration_issues" ORDER BY "created_at" DESC LIMIT 200`));
       default:
-        return fail(`未知视图：${view}（可用：overview|registry|policies|violations|reconciliations|versions|migration_issues）`, 400);
+        return fail(`未知视图：${view}（可用：overview|registry|coverage|policies|violations|reconciliations|versions|migration_issues）`, 400);
     }
   } catch (err: any) {
     if (err instanceof BusinessIntegrityError) return fail(err.message, err.status, err.detail);
@@ -75,6 +75,9 @@ export async function POST(req: NextRequest) {
     return fail('请求体必须是 JSON', 400);
   }
   const action = String(body?.action || '').trim();
+  // actor 归因：会话取 server-admin:<id>，服务令牌通道统一记 control-plane:service-token
+  //（B-069：令牌闸下 admin 为 null，直接取 admin.id 会 TypeError）。
+  const actor = admin ? `server-admin:${admin.id}` : 'control-plane:service-token';
   try {
     if (action === 'reconcile') {
       const tenantId = assertSafeTenantId(String(body.tenantId || ''));
@@ -82,7 +85,7 @@ export async function POST(req: NextRequest) {
       const run = await runReconciliation({
         tenantId,
         checks: Array.isArray(body.checks) ? body.checks.map(String) : undefined,
-        triggeredBy: `server-admin:${admin.id}`,
+        triggeredBy: actor,
       });
       return ok(run, run.status === 'passed' ? '对账通过' : '对账发现差异（详见 findings，不修改业务数据）');
     }
@@ -92,7 +95,7 @@ export async function POST(req: NextRequest) {
         invariantCode: String(body.invariantCode || ''),
         enabled: body.enabled,
         config: body.config,
-        actor: `server-admin:${admin.id}`,
+        actor,
       });
       return ok(saved, '租户业务策略已更新');
     }
