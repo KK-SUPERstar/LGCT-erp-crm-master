@@ -3,23 +3,38 @@
  *
  * 管理平面只能：读取注册表/覆盖率/版本、配置租户策略（core 不可关闭，DB 触发器兜底）、
  * 触发周期对账、查看违规审计与迁移脏数据问题；不能关闭 core 不变量，不能直接写 ERP 业务表。
- * 认证：server-admin 会话（requireServerAdmin），与既有 server-admin 路由同口径。
+ * 认证：server-admin 会话（requireServerAdmin），或控制平面服务令牌 X-Control-Plane-Token
+ * （环境变量 ERP_INTEGRITY_CONTROL_PLANE_TOKEN，≥32 位，恒时比较；仅限本完整性路由，
+ * 其他 server-admin 运维接口一律不认该令牌——最小权限）。
  */
 import { NextRequest } from 'next/server';
 import { requireServerAdmin } from '@/lib/auth/serverAdmin';
 import { ok, fail, unauthorized } from '@/lib/http/response';
-import { getIntegrityOverview, getIntegrityRegistry, listInvariantVersions } from '@/lib/business-integrity/management';
+import { getIntegrityCoverage, getIntegrityOverview, getIntegrityRegistry, listInvariantVersions } from '@/lib/business-integrity/management';
 import { runReconciliation } from '@/lib/business-integrity/reconciliation';
 import { setTenantPolicy, getTenantPolicies } from '@/lib/business-integrity/policies';
 import { BusinessIntegrityError } from '@/lib/business-integrity/types';
 import { assertSafeTenantId } from '@/lib/business-integrity/domain-invariants/tenant';
 import { query } from '@/lib/db/pool';
+import { timingSafeEqual } from 'node:crypto';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * 控制平面服务令牌校验（完整性作用域）：仅当环境配置了 ERP_INTEGRITY_CONTROL_PLANE_TOKEN
+ * （≥32 位）且请求头 X-Control-Plane-Token 恒时匹配时放行。
+ */
+function integrityServiceTokenOk(req: NextRequest): boolean {
+  const expected = String(process.env.ERP_INTEGRITY_CONTROL_PLANE_TOKEN || '').trim();
+  if (expected.length < 32) return false;
+  const provided = (req.headers.get('x-control-plane-token') || '').trim();
+  if (!provided || provided.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+}
+
 export async function GET(req: NextRequest) {
   const admin = requireServerAdmin(req);
-  if (!admin) return unauthorized('服务端管理登录已过期');
+  if (!admin && !integrityServiceTokenOk(req)) return unauthorized('服务端管理登录已过期');
 
   const view = new URL(req.url).searchParams.get('view') || 'overview';
   try {
@@ -28,6 +43,8 @@ export async function GET(req: NextRequest) {
         return ok(await getIntegrityOverview());
       case 'registry':
         return ok(await getIntegrityRegistry());
+      case 'coverage':
+        return ok(await getIntegrityCoverage());
       case 'policies':
         return ok(await getTenantPolicies(assertSafeTenantId(new URL(req.url).searchParams.get('tenantId') || '')));
       case 'violations':
@@ -49,7 +66,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const admin = requireServerAdmin(req);
-  if (!admin) return unauthorized('服务端管理登录已过期');
+  if (!admin && !integrityServiceTokenOk(req)) return unauthorized('服务端管理登录已过期');
 
   let body: any;
   try {

@@ -21,6 +21,18 @@ export async function getIntegrityRegistry() {
   });
 }
 
+/** 覆盖率快照（管理平面 coverage 视图）：代码侧注册表为准的分状态计数。 */
+export async function getIntegrityCoverage() {
+  const registry = await getIntegrityRegistry();
+  return {
+    total: registry.length,
+    enforced: registry.filter((r) => r.status === 'enforced').length,
+    partial: registry.filter((r) => r.status === 'partial').length,
+    gap: registry.filter((r) => r.status === 'gap').length,
+    byStatus: registry.reduce((acc: Record<string, number>, r) => { acc[r.status] = (acc[r.status] || 0) + 1; return acc; }, {}),
+  };
+}
+
 export async function getIntegrityOverview() {
   const registry = await getIntegrityRegistry();
   const [violations, executions, reconciliations, migrationIssues, idempotencyStats, voucherStats] = await Promise.all([
@@ -31,13 +43,7 @@ export async function getIntegrityOverview() {
     queryOne(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE "status" = 'done')::int AS completed FROM "idempotency_keys"`),
     queryOne(`SELECT COUNT(*)::int AS vouchers, COUNT(*) FILTER (WHERE "status" = 'posted')::int AS posted FROM "fin_vouchers"`),
   ]);
-  const coverage = {
-    total: registry.length,
-    enforced: registry.filter((r) => r.status === 'enforced').length,
-    partial: registry.filter((r) => r.status === 'partial').length,
-    gap: registry.filter((r) => r.status === 'gap').length,
-    byStatus: registry.reduce((acc: Record<string, number>, r) => { acc[r.status] = (acc[r.status] || 0) + 1; return acc; }, {}),
-  };
+  const coverage = await getIntegrityCoverage();
   return { registry, coverage, violations, executionStats: executions, reconciliations, migrationIssues, idempotencyStats, voucherStats };
 }
 
