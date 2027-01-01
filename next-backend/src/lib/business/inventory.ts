@@ -217,9 +217,9 @@ export async function bulkCreate(ctx: Ctx): Promise<NextResponse> {
         const invId = genId();
         await tx.query(
           `INSERT INTO "inventories"
-            ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","batch","expiryDate","sourceType","date","note","updated","created")
+            ("_id","removed","tenant_id","createdBy","product","type","quantity","warehouse","batch","expiryDate","sourceType","unitCost","date","note","updated","created")
             VALUES ($1,false,$2,$3,$4,$5,$6,$7,$8,$9,'import',$10,$11,$12,now(),now())`,
-          [invId, tenant, ctx.admin._id, product._id, type, qty, wh, batchOf(item), expiryOf(item), item.date ? new Date(item.date) : new Date(), (item.note || '').trim() || null]
+          [invId, tenant, ctx.admin._id, product._id, type, qty, wh, batchOf(item), expiryOf(item), round2(Number(item.unitCost) || 0), item.date ? new Date(item.date) : new Date(), (item.note || '').trim() || null]
         );
         created.push(invId);
       });

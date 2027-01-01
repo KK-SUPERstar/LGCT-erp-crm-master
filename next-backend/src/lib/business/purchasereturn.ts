@@ -235,7 +235,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
              "stock" = COALESCE("stock",0) - $2,
              "updated" = now()
            WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND COALESCE("stock",0) >= $2`,
-          [p.productId, p.quantity, p.costPrice, tenant, prWh]
+          [p.productId, p.quantity, p.costPrice, tenant]
         );
         if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`商品「${p.name}」库存不足，无法退货`), { status: 400 });
       }
