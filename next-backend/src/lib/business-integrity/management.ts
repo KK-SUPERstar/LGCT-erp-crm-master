@@ -9,13 +9,13 @@ export async function getIntegrityRegistry() {
   const rows = await query(`SELECT * FROM "bi_invariants" ORDER BY "code"`);
   const versions = await query(`SELECT * FROM "bi_invariant_versions" ORDER BY "invariant_code", "published_at" DESC`);
   const dbMap = new Map(rows.map((r: any) => [r.code, r]));
+  // 代码侧注册表是权威定义（B-064 板块二接线后状态随代码演进）；数据库 bi_invariants 仅作镜像与版本留痕。
+  // 状态/执行层取代码侧当前值，dbSeeded 只反映镜像是否已落库，避免旧镜像覆盖新口径。
   return INVARIANTS.map((def) => {
     const db = dbMap.get(def.code);
     return {
       ...def,
       dbSeeded: Boolean(db),
-      status: db?.status || def.status,
-      enforcementLayers: db?.enforcement_layers || def.enforcementLayers,
       versions: versions.filter((v: any) => v.invariant_code === def.code),
     };
   });

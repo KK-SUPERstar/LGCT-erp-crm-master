@@ -16,6 +16,8 @@ import { genId, round2 } from '@/lib/db/num';
 import { resolveTenant } from '@/lib/db/tenant';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
+import { runBusinessTransaction, buildBusinessTxMeta } from '@/lib/business-integrity/transaction';
+import { assertDocumentTransition } from '@/lib/business-integrity/domain-invariants/document';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 interface InvoiceItem {
@@ -165,13 +167,23 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'invoice',
+      action: `update:${id}`,
+    }), async (tx, scope) => {
       const existing = await tx.query(
         `SELECT * FROM "invoices" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1`,
         [id, tenant]
       );
       if (!existing.rows.length) return fail('未找到该发票', 404);
       const row = existing.rows[0];
+
+      // DOC-01 状态机（B-064 板块二）：状态变更必须走允许的流转路径，同状态放行
+      let statusTransition: { from: string; to: string } | null = null;
+      if (body.status !== undefined && String(body.status) !== String(row.status || '')) {
+        assertDocumentTransition('invoice', row.status, body.status, { invoiceId: id });
+        statusTransition = { from: String(row.status || ''), to: String(body.status) };
+      }
 
       const sets: string[] = [];
       const values: any[] = [id];
@@ -237,6 +249,10 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
            WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $${tenantParam}`,
           values
         );
+      }
+
+      if (statusTransition) {
+        await scope.recordExecution('DOC-01', { invoiceId: id, from: statusTransition.from, to: statusTransition.to });
       }
 
       const updated = await tx.query(

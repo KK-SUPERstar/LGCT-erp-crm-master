@@ -17,6 +17,9 @@ import { ok, fail, notFound } from '@/lib/http/response';
 import { json, pageParams, qs } from '@/lib/http/req';
 import type { Ctx } from '@/lib/http/crudHandler';
 import { checkSod } from '@/lib/security/sod';
+import { runBusinessTransaction, buildBusinessTxMeta } from '@/lib/business-integrity/transaction';
+import { BusinessIntegrityError } from '@/lib/business-integrity/types';
+import { postJournalEntry, ACCOUNTS } from '@/lib/business-integrity/domain-invariants/finance';
 
 interface Item {
   product?: string;
@@ -288,7 +291,10 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'purchase',
+      action: `receive:${id}`,
+    }), async (tx, scope) => {
       const r = await tx.query(
         `SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
@@ -298,7 +304,8 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
       if (row.status === 'received') return ok(row, '该采购单已收货，无需重复操作');
       if (row.status === 'cancelled') throw Object.assign(new Error('已作废的采购单不能收货'), { status: 400 });
       if ((row.auditStatus || 'pending') !== 'approved') {
-        throw Object.assign(new Error('采购单尚未审核通过，不能收货入库'), { status: 400 });
+        // WF-01 审核门禁：未审核通过不得收货（B-064 板块二：拒绝计入内核违规审计）
+        throw new BusinessIntegrityError('采购单尚未审核通过，不能收货入库', { status: 400, invariantCode: 'WF-01' });
       }
 
       // 提前期守卫（CAP-GAP-016 purchase.check_lead_time）：期望到货日 = 下单日 + leadDays，
@@ -321,6 +328,7 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
       for (const it of row.items || []) {
         const qty = Number(it.quantity) || 0;
         if (!it.product || qty <= 0) continue;
+        scope.trackProduct(it.product);
         if (wh !== 'default') {
           const whRow = await tx.query(
             `SELECT 1 FROM "warehouses" WHERE "_id" = $1 AND "tenant_id" = $2 AND "removed" = false LIMIT 1`,
@@ -371,6 +379,33 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
          WHERE "_id" = $1 AND "tenant_id" = $4`,
         [id, ctx.admin._id, ctx.req.nextUrl.searchParams.get('note') || null, tenant]
       );
+
+      // 采购入库过账复式凭证（FIN-01）：借 库存商品 / 贷 应付账款（B-064 板块二）
+      const total = round2(Number(row.totalAmount) || 0);
+      if (total > 0) {
+        const voucherId = await postJournalEntry(tx, {
+          tenantId: tenant,
+          sourceType: 'purchase',
+          sourceId: id,
+          date: row.date ? new Date(row.date) : new Date(),
+          lines: [
+            { accountCode: ACCOUNTS.INVENTORY.code, accountName: ACCOUNTS.INVENTORY.name, debit: total, memo: `采购入库 #${row.number || id}` },
+            { accountCode: ACCOUNTS.AP.code, accountName: ACCOUNTS.AP.name, credit: total, memo: '确认应付账款' },
+          ],
+          memo: `采购入库凭证 #${row.number || id}`,
+          createdBy: ctx.admin._id,
+        });
+        scope.trackVoucher(voucherId);
+      }
+
+      // 执行证据（bi_execution_log）：审核门禁 / 采购一致性与数量校验 / 单据状态流转 / 凭证平衡
+      await scope.recordExecution('WF-01', { purchaseId: id, number: row.number || null, guard: 'receive_requires_approved_audit' });
+      await scope.recordExecution('PUR-01', { purchaseId: id, number: row.number || null, items: (row.items || []).length });
+      await scope.recordExecution('DOC-01', { purchaseId: id, from: String(row.status || 'approved'), to: 'received' });
+      if (total > 0) {
+        await scope.recordExecution('FIN-01', { purchaseId: id, number: row.number || null, voucherBalanced: true });
+      }
+
       const updated = await tx.query(
         `SELECT * FROM "purchases" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [id, tenant]

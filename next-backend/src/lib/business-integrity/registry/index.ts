@@ -2,10 +2,14 @@
  * 业务不变量注册中心（代码侧权威定义；数据库 bi_invariants 表保存镜像与版本，
  * 供独立管理控制平面读取、发布/校验，但 core 约束不可被策略关闭）。
  *
- * B-063 分阶段接线口径（如实标注，不伪造覆盖率）：
- *  - 本轮已内核实线：inventory（手工调整/批量导入）、sale（建单/作废/删除/审核/出库/应收三段）。
- *  - 采购/收付款/发票/退货的内核事务接线为后续板块（B-064），相关不变量如实标注 partial，
- *    main 既有前置校验（采购收货门禁、退货可退上限等）继续生效，不被本内核移除。
+ * B-063/B-064 分阶段接线口径（如实标注，不伪造覆盖率）：
+ *  - B-063 已内核实线：inventory（手工调整/批量导入）、sale（建单/作废/删除/审核/出库/应收三段）。
+ *  - B-064 板块二已内核实线：payment（收款/冲销+凭证）、purchase（收货+凭证+执行证据）、
+ *    purchasereturn（退货/撤销+凭证+冲销）、salesreturn（退货/财务确认/删除+成本收入凭证+冲销）、
+ *    invoice（DOC-01 状态机）。
+ *  - 仍为 partial：FIN-01（paymentout/expense/otherincome/invoice 凭证）、DOC-01（paymentout/quote）、
+ *    CON-01（轻量财务单据与前端自动注入）、WF-01（销售流程模板 mandatory 动作），
+ *    main 既有前置校验继续生效，不被本内核移除。
  */
 import type { InvariantDefinition } from '../types';
 
@@ -40,9 +44,9 @@ export const INVARIANTS: InvariantDefinition[] = [
     version: '1.0.0',
     description: '过账服务在代码侧校验借贷总额相等且大于 0；PostgreSQL 触发器在过账时再次校验，不平衡拒绝提交。',
     enforcementLayers: ['service.check', 'db.trigger', 'reconciliation'],
-    scopeModules: ['sale'],
+    scopeModules: ['sale', 'purchase', 'payment', 'purchasereturn', 'salesreturn'],
     status: 'partial',
-    gapReason: '总账凭证模型已上线：销售链路实线（出库过账/删除冲销 + 触发器兜底 + 提交前核对 + 周期对账）；采购/收付款/发票/退货的凭证接线在后续板块（main 既有财务统计不受影响）。',
+    gapReason: '总账凭证模型已上线：销售/采购收货/收付款/采购退货/销售退货链路实线（过账+冲销+触发器兜底+提交前核对+周期对账）；paymentout/expense/otherincome/invoice 的凭证接线在后续板块（main 既有财务统计不受影响）。',
   },
   {
     code: 'FIN-02',
@@ -52,9 +56,8 @@ export const INVARIANTS: InvariantDefinition[] = [
     version: '1.0.0',
     description: 'fin_vouchers/fin_voucher_lines 的 PostgreSQL 触发器禁止修改或删除 posted 凭证及其分录；冲销只能通过反向凭证。',
     enforcementLayers: ['db.trigger', 'reversal-voucher'],
-    scopeModules: ['sale'],
-    status: 'partial',
-    gapReason: '触发器与反向凭证冲销已上线（销售链路实线）；其余模块凭证接线在后续板块。',
+    scopeModules: ['sale', 'purchase', 'payment', 'purchasereturn', 'salesreturn'],
+    status: 'enforced',
   },
   {
     code: 'FIN-03',
@@ -64,9 +67,8 @@ export const INVARIANTS: InvariantDefinition[] = [
     version: '1.0.0',
     description: '过账前检查 fin_accounting_periods；数据库触发器在过账时再次拒绝已关闭期间。',
     enforcementLayers: ['service.check', 'db.trigger'],
-    scopeModules: ['sale'],
-    status: 'partial',
-    gapReason: '服务检查 + 触发器已上线（销售链路实线）；其余模块凭证接线在后续板块。',
+    scopeModules: ['sale', 'purchase', 'payment', 'purchasereturn', 'salesreturn'],
+    status: 'enforced',
   },
   {
     code: 'PUR-01',
@@ -77,8 +79,7 @@ export const INVARIANTS: InvariantDefinition[] = [
     description: '采购收货前置校验数量合法且不超订单；采购退货按原采购数量减已退数量校验可退上限。',
     enforcementLayers: ['precheck', 'state-machine', 'row-lock'],
     scopeModules: ['purchase', 'purchasereturn'],
-    status: 'partial',
-    gapReason: 'main 既有收货/退货前置校验继续生效；内核事务接线（提交前校验+执行审计）在后续板块。',
+    status: 'enforced',
   },
   {
     code: 'SAL-01',
@@ -101,7 +102,7 @@ export const INVARIANTS: InvariantDefinition[] = [
     enforcementLayers: ['state-machine', 'row-lock', 'audit'],
     scopeModules: ['sale'],
     status: 'partial',
-    gapReason: 'sale 全路径状态机已接线（draft→confirmed、cancelled 终态、作废与出库互斥、核销乐观锁）；purchase/invoice/payment/paymentout/salesreturn/approval 的统一状态机接线在后续板块。',
+    gapReason: 'sale/purchase/invoice/salesreturn/purchasereturn 状态机已接线（含 DOC-01 违规审计与执行证据）；paymentout/quote 等简单单据的统一状态机接线在后续板块。',
   },
   {
     code: 'MFG-01',
@@ -148,7 +149,7 @@ export const INVARIANTS: InvariantDefinition[] = [
     enforcementLayers: ['idempotency-table', 'transactional-response-cache', 'unique-key', 'tenant-policy.requiredIn'],
     scopeModules: ['sale', 'inventory'],
     status: 'partial',
-    gapReason: '幂等统一走 023 平台层（不另建 bi_idempotency_keys 双表）；sale/inventory 已在内核事务级接入；其余模块接线与前端自动注入幂等键在后续板块。',
+    gapReason: '幂等统一走 023 平台层（不另建 bi_idempotency_keys 双表）；sale/inventory/payment/invoice/purchasereturn/salesreturn/purchase 已在内核事务级接入并支持租户 requiredIn 强制；轻量财务单据与前端自动注入幂等键在后续板块。',
   },
   {
     code: 'WF-01',
@@ -160,7 +161,7 @@ export const INVARIANTS: InvariantDefinition[] = [
     enforcementLayers: ['workflow-guard', 'state-machine', 'row-lock'],
     scopeModules: ['purchase', 'sale'],
     status: 'partial',
-    gapReason: '采购收货强制审核门禁由 main 既有校验生效；销售流程模板的 mandatory 动作运行期强制与内核接线在后续板块。',
+    gapReason: '采购收货审核门禁已入内核（未审核拒绝+WF-01 违规审计+执行证据）；销售流程模板的 mandatory 动作运行期强制在后续板块。',
   },
 ];
 

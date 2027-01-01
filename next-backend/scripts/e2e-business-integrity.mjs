@@ -287,6 +287,122 @@ async function main() {
   });
   check('B2 回归：多仓商品库存调整不再 409（INV-02 通过）', w2Adjust.status === 200, `status=${w2Adjust.status}`);
 
+  // 10b. B-064 板块二：purchase 凭证与执行证据 / payment 幂等与凭证 / purchasereturn 边界与冲销 / salesreturn 凭证 / invoice DOC-01
+  const b2Purchase = await (await fetch(`${API}/api/purchase/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ supplier: 'supplier_bi', items: [{ product: 'prod_bi', quantity: 4, price: 30, costPrice: 30 }], note: '板块二收货' }),
+  })).json();
+  const b2Pid = b2Purchase?.result?._id;
+  check('板块二：采购单创建成功', b2Purchase?.success === true && Boolean(b2Pid), JSON.stringify(b2Purchase?.message || ''));
+  const b2Audit = await fetch(`${API}/api/purchase/audit/${b2Pid}`, { method: 'POST', headers: auth, body: JSON.stringify({ status: 'approved' }) });
+  check('板块二：采购审核通过', b2Audit.status === 200, `status=${b2Audit.status}`);
+  const b2Blocked = await fetch(`${API}/api/purchase/receive/${b2Pid}`, { method: 'POST', headers: auth, body: '{}' });
+  check('板块二：收货守卫（已批准后放行）', b2Blocked.status === 200, `status=${b2Blocked.status}`);
+  const b2Exec = await pool.query(
+    `SELECT COUNT(DISTINCT "invariant_code")::int AS n FROM "bi_execution_log"
+      WHERE "tenant_id"='tenant-bi-001' AND "detail"->>'purchaseId'=$1 AND "invariant_code" IN ('WF-01','PUR-01','DOC-01','FIN-01')`, [b2Pid]);
+  check('板块二：收货执行证据四码齐全（WF-01/PUR-01/DOC-01/FIN-01）', b2Exec.rows[0].n === 4, `codes=${b2Exec.rows[0].n}`);
+  const b2Pv = await pool.query(
+    `SELECT v."status", COALESCE(SUM(l."debit"),0)::numeric AS d, COALESCE(SUM(l."credit"),0)::numeric AS c
+       FROM "fin_vouchers" v JOIN "fin_voucher_lines" l ON l."voucher_id"=v."_id"
+      WHERE v."tenant_id"='tenant-bi-001' AND v."source_type"='purchase' AND v."source_id"=$1
+      GROUP BY v."status"`, [b2Pid]);
+  check('板块二：采购凭证已过账且借贷平衡（120/120）', b2Pv.rows[0]?.status === 'posted' && Number(b2Pv.rows[0].d) === 120 && Number(b2Pv.rows[0].c) === 120, JSON.stringify(b2Pv.rows[0] || {}));
+
+  const b2Sale = await (await fetch(`${API}/api/sale/create`, {
+    method: 'POST', headers: { ...auth, 'idempotency-key': 'bi-kernel-b2-sale' },
+    body: JSON.stringify({ client: 'client_bi', items: [{ barcode: 'BI-BARCODE-001', quantity: 1, price: 100 }], autoReceivableConfirm: true, note: '板块二收款' }),
+  })).json();
+  const b2SaleId = b2Sale?.result?._id;
+  const payBody = { sale: b2SaleId, client: 'client_bi', amount: 40 };
+  const pay1 = await fetch(`${API}/api/payment/create`, {
+    method: 'POST', headers: { ...auth, 'idempotency-key': 'bi-kernel-b2-pay' },
+    body: JSON.stringify(payBody),
+  });
+  const pay1Body = await pay1.json();
+  const pay2 = await fetch(`${API}/api/payment/create`, {
+    method: 'POST', headers: { ...auth, 'idempotency-key': 'bi-kernel-b2-pay' },
+    body: JSON.stringify(payBody),
+  });
+  const payPaid = await pool.query(`SELECT COALESCE("paidAmount",0)::numeric AS paid FROM "sales" WHERE "_id"=$1`, [b2SaleId]);
+  check('板块二：收款幂等重放只收一次（paidAmount=40）', pay1.status === 200 && pay2.status === 200 && pay2.headers.get('idempotent-replayed') === 'true' && Number(payPaid.rows[0].paid) === 40, `p1=${pay1.status} p2=${pay2.status} paid=${payPaid.rows[0]?.paid}`);
+  const payV = await pool.query(
+    `SELECT v."status", COALESCE(SUM(l."debit"),0)::numeric AS d, COALESCE(SUM(l."credit"),0)::numeric AS c
+       FROM "fin_vouchers" v JOIN "fin_voucher_lines" l ON l."voucher_id"=v."_id"
+      WHERE v."tenant_id"='tenant-bi-001' AND v."source_type"='payment' AND v."source_id"=$1
+      GROUP BY v."status"`, [pay1Body?.result?._id]);
+  check('板块二：收款凭证已过账且借贷平衡（40/40）', payV.rows[0]?.status === 'posted' && Number(payV.rows[0].d) === 40 && Number(payV.rows[0].c) === 40, JSON.stringify(payV.rows[0] || {}));
+
+  const prRet = await (await fetch(`${API}/api/purchasereturn/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ purchase: b2Pid, supplier: 'supplier_bi', items: [{ product: 'prod_bi', quantity: 2 }] }),
+  })).json();
+  const prId = prRet?.result?._id;
+  check('板块二：采购退货创建成功', prRet?.success === true && Boolean(prId), JSON.stringify(prRet?.message || ''));
+  const prOver = await fetch(`${API}/api/purchasereturn/create`, {
+    method: 'POST', headers: { ...auth, 'x-request-id': 'bi-kernel-b2-pr-over' },
+    body: JSON.stringify({ purchase: b2Pid, supplier: 'supplier_bi', items: [{ product: 'prod_bi', quantity: 5 }] }),
+  });
+  const prOverVio = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM "bi_audit_violations" WHERE "tenant_id"='tenant-bi-001' AND "invariant_code"='PUR-01' AND "request_id"='bi-kernel-b2-pr-over'`);
+  check('板块二：采购退货超退被拒并写入 PUR-01 违规', prOver.status === 400 && prOverVio.rows[0].n >= 1, `http=${prOver.status} vio=${prOverVio.rows[0].n}`);
+  const prV = await pool.query(
+    `SELECT v."status", COALESCE(SUM(l."debit"),0)::numeric AS d, COALESCE(SUM(l."credit"),0)::numeric AS c
+       FROM "fin_vouchers" v JOIN "fin_voucher_lines" l ON l."voucher_id"=v."_id"
+      WHERE v."tenant_id"='tenant-bi-001' AND v."source_type"='purchasereturn' AND v."source_id"=$1
+      GROUP BY v."status"`, [prId]);
+  check('板块二：采购退货凭证已过账且借贷平衡（60/60）', prV.rows[0]?.status === 'posted' && Number(prV.rows[0].d) === 60 && Number(prV.rows[0].c) === 60, JSON.stringify(prV.rows[0] || {}));
+  const prDel = await fetch(`${API}/api/purchasereturn/delete/${prId}`, { method: 'DELETE', headers: auth });
+  const prRev = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM "fin_vouchers" WHERE "tenant_id"='tenant-bi-001' AND "source_type"='purchasereturn_reversal' AND "source_id"=$1 AND "status"='posted'`, [prId]);
+  const prAgain = await fetch(`${API}/api/purchasereturn/delete/${prId}`, { method: 'DELETE', headers: auth });
+  check('板块二：退货撤销→冲销凭证+重复撤销 404', prDel.status === 200 && prRev.rows[0].n === 1 && prAgain.status === 404, `del=${prDel.status} rev=${prRev.rows[0].n} again=${prAgain.status}`);
+
+  const srProduct = await (await fetch(`${API}/api/product/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ name: '板块二退货商品', barcode: 'BI-BARCODE-SR', stock: 0, costPrice: 10, retailPrice: 100 }),
+  })).json();
+  await fetch(`${API}/api/inventory/create`, { method: 'POST', headers: { ...auth, 'idempotency-key': 'bi-kernel-b2-sr-in' }, body: JSON.stringify({ product: srProduct?.result?._id, type: 'in', quantity: 5, unitCost: 10 }) });
+  const srSale = await (await fetch(`${API}/api/sale/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ client: 'client_bi', items: [{ barcode: 'BI-BARCODE-SR', quantity: 2, price: 100 }] }),
+  })).json();
+  check('板块二：退货源销售单创建成功', srSale?.success === true && Boolean(srSale?.result?._id), JSON.stringify(srSale?.message || srSale).slice(0, 160));
+  const srDelivery = await fetch(`${API}/api/sale/delivery/${srSale?.result?._id}`, { method: 'PATCH', headers: auth });
+  check('板块二：退货源销售单出库成功', srDelivery.status === 200, `status=${srDelivery.status}`);
+  const srRet = await (await fetch(`${API}/api/salesreturn/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ sale: srSale?.result?._id, client: 'client_bi', items: [{ barcode: 'BI-BARCODE-SR', quantity: 1, price: 100 }] }),
+  })).json();
+  const srId = srRet?.result?._id;
+  check('板块二：销售退货创建成功', srRet?.success === true && Boolean(srId), JSON.stringify(srRet?.message || srRet).slice(0, 160));
+  const srCost = await pool.query(
+    `SELECT COALESCE(SUM(l."debit"),0)::numeric AS d, COALESCE(SUM(l."credit"),0)::numeric AS c
+       FROM "fin_vouchers" v JOIN "fin_voucher_lines" l ON l."voucher_id"=v."_id"
+      WHERE v."tenant_id"='tenant-bi-001' AND v."source_type"='salesreturn_cost' AND v."source_id"=$1`, [srId]);
+  check('板块二：销售退货成本凭证过账（10/10）', Number(srCost.rows[0]?.d) === 10 && Number(srCost.rows[0]?.c) === 10, JSON.stringify(srCost.rows[0] || {}));
+  const srFin = await fetch(`${API}/api/salesreturn/finance/${srId}`, { method: 'POST', headers: auth, body: JSON.stringify({ status: 'confirmed' }) });
+  const srRev = await pool.query(
+    `SELECT COALESCE(SUM(l."debit"),0)::numeric AS d, COALESCE(SUM(l."credit"),0)::numeric AS c
+       FROM "fin_vouchers" v JOIN "fin_voucher_lines" l ON l."voucher_id"=v."_id"
+      WHERE v."tenant_id"='tenant-bi-001' AND v."source_type"='salesreturn_revenue' AND v."source_id"=$1`, [srId]);
+  check('板块二：退货财务确认→收入冲减凭证（100/100）', srFin.status === 200 && Number(srRev.rows[0]?.d) === 100 && Number(srRev.rows[0]?.c) === 100, `fin=${srFin.status} ${JSON.stringify(srRev.rows[0] || {})}`);
+  const srDel = await fetch(`${API}/api/salesreturn/delete/${srId}`, { method: 'DELETE', headers: auth });
+  const srRevs = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM "fin_vouchers" WHERE "tenant_id"='tenant-bi-001' AND "source_type" IN ('salesreturn_cost_reversal','salesreturn_revenue_reversal') AND "source_id"=$1 AND "status"='posted'`, [srId]);
+  check('板块二：退货删除→成本/收入双冲销凭证', srDel.status === 200 && srRevs.rows[0].n === 2, `del=${srDel.status} revs=${srRevs.rows[0].n}`);
+
+  const b2Inv = await (await fetch(`${API}/api/invoice/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ client: 'client_bi', items: [{ quantity: 1, price: 10 }] }),
+  })).json();
+  const b2InvId = b2Inv?.result?._id;
+  const invPaid = await fetch(`${API}/api/invoice/update/${b2InvId}`, { method: 'PATCH', headers: auth, body: JSON.stringify({ status: 'paid' }) });
+  const invBad = await fetch(`${API}/api/invoice/update/${b2InvId}`, { method: 'PATCH', headers: { ...auth, 'x-request-id': 'bi-kernel-b2-doc01' }, body: JSON.stringify({ status: 'cancelled' }) });
+  const invVio = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM "bi_audit_violations" WHERE "tenant_id"='tenant-bi-001' AND "invariant_code"='DOC-01' AND "request_id"='bi-kernel-b2-doc01'`);
+  check('板块二：invoice DOC-01 状态机（draft→paid 放行，paid→cancelled 拒绝+违规）', invPaid.status === 200 && invBad.status === 400 && invVio.rows[0].n >= 1, `paid=${invPaid.status} bad=${invBad.status} vio=${invVio.rows[0].n}`);
+
   // 11. FIN-03：关闭当前会计期间后禁止过账
   const now = new Date();
   const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;

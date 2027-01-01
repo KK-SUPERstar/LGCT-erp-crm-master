@@ -3,13 +3,16 @@
  * 修复旧版缺陷：returnedAmount 用原子累加而非"先读后写"覆盖，避免并发丢失。
  */
 import { NextResponse } from 'next/server';
-import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
+import { query, queryOne } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
 import { resolveTenant } from '@/lib/db/tenant';
 import { availableQty } from './inventory';
 import { ok, fail } from '@/lib/http/response';
 import { json, qs } from '@/lib/http/req';
+import { runBusinessTransaction, buildBusinessTxMeta } from '@/lib/business-integrity/transaction';
+import { BusinessIntegrityError } from '@/lib/business-integrity/types';
+import { postJournalEntry, postReversalVoucher, ACCOUNTS } from '@/lib/business-integrity/domain-invariants/finance';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /** 兼容历史单：items.product 可能是 id 字符串，也可能嵌入了商品对象 */
@@ -154,7 +157,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   if (Number.isNaN(docDate.getTime())) return fail('退货日期无效', 400);
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'purchasereturn',
+      action: 'create',
+    }), async (tx, scope) => {
       // 必须关联已入库采购单：退货金额才能冲减该单应付，商品与数量也才有据可查
       const r = await tx.query(
         `SELECT * FROM "purchases"
@@ -195,10 +201,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
       for (const p of prepared) {
         const bought = purchasedQty.get(String(p.productId));
-        if (!bought) throw Object.assign(new Error(`商品「${p.name}」不在采购单 #${linkedPurchase.number} 中`), { status: 400 });
+        if (!bought) throw new BusinessIntegrityError(`商品「${p.name}」不在采购单 #${linkedPurchase.number} 中`, { status: 400, invariantCode: 'PUR-01' });
         const remaining = round2(bought - (returnedQty.get(String(p.productId)) || 0));
         if (p.quantity > remaining + 0.005) {
-          throw Object.assign(new Error(`商品「${p.name}」可退数量仅 ${remaining}，本次 ${p.quantity}`), { status: 400 });
+          throw new BusinessIntegrityError(`商品「${p.name}」可退数量仅 ${remaining}，本次 ${p.quantity}`, { status: 400, invariantCode: 'PUR-01' });
         }
         // 进价由采购单反算（同一商品多行按数量加权），不接受前端改价
         const c = purchasedCost.get(String(p.productId))!;
@@ -209,7 +215,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       const returnTotal = round2(prepared.reduce((s, p) => s + p.amount, 0));
       const alreadyReturned = round2(Number(linkedPurchase.returnedAmount));
       if (returnTotal > round2(Number(linkedPurchase.totalAmount)) - alreadyReturned + 0.005) {
-        throw Object.assign(new Error(`退货金额超过采购单 #${linkedPurchase.number} 可退余额 ${round2(Number(linkedPurchase.totalAmount) - alreadyReturned)} 元`), { status: 400 });
+        throw new BusinessIntegrityError(`退货金额超过采购单 #${linkedPurchase.number} 可退余额 ${round2(Number(linkedPurchase.totalAmount) - alreadyReturned)} 元`, { status: 400, invariantCode: 'PUR-01' });
       }
 
       const last = await tx.query(
@@ -221,6 +227,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       // 原子扣减库存并回滚移动加权成本（仓维度：缺省默认仓，保持旧行为）
       const prWh = String(body.warehouse || 'default').trim() || 'default';
       for (const p of prepared) {
+        scope.trackProduct(p.productId);
         if (prWh !== 'default') {
           const avail = await availableQty(tx, tenant, p.productId, prWh);
           if (avail < p.quantity) throw Object.assign(new Error(`商品「${p.name}」仓「${prWh}」库存不足，无法退货`), { status: 400 });
@@ -280,6 +287,21 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         );
       }
 
+      // 采购退货过账复式凭证（FIN-01）：借 应付账款 / 贷 库存商品（B-064 板块二）
+      const voucherId = await postJournalEntry(tx, {
+        tenantId: tenant,
+        sourceType: 'purchasereturn',
+        sourceId: returnId,
+        date: docDate,
+        lines: [
+          { accountCode: ACCOUNTS.AP.code, accountName: ACCOUNTS.AP.name, debit: returnTotal, memo: `采购退货冲减应付 #${number}` },
+          { accountCode: ACCOUNTS.INVENTORY.code, accountName: ACCOUNTS.INVENTORY.name, credit: returnTotal, memo: '退供出库' },
+        ],
+        memo: `采购退货凭证 #${number}`,
+        createdBy: ctx.admin._id,
+      });
+      scope.trackVoucher(voucherId);
+
       const created = await tx.query(
         `SELECT * FROM "purchasereturns" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [returnId, tenant]
@@ -288,5 +310,100 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     });
   } catch (err: any) {
     return fail(err.message || '创建采购退货单失败', err.status || 500);
+  }
+}
+
+/**
+ * 撤销采购退货（B-064 板块二内核接线）：
+ *   - 回补出库库存并恢复移动加权成本、冲销出库流水；
+ *   - 回滚采购单 returnedAmount 并重算应付状态；
+ *   - 原退货凭证经反向凭证冲销（FIN-02）；
+ *   - 软删退货单，重复撤销返回 404。
+ */
+export async function remove(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  try {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'purchasereturn',
+      action: `remove:${id}`,
+    }), async (tx, scope) => {
+      const r = await tx.query(
+        `SELECT * FROM "purchasereturns" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+        [id, tenant]
+      );
+      const row: any = r.rows[0];
+      if (!row) throw Object.assign(new Error('未找到该采购退货单'), { status: 404 });
+
+      const flows = await tx.query(
+        `SELECT * FROM "inventories"
+         WHERE "removed" = false AND "tenant_id" = $2 AND "sourceType" = 'purchaseReturn' AND "sourceId" = $1`,
+        [id, tenant]
+      );
+      for (const f of flows.rows) {
+        scope.trackProduct(f.product);
+        const qty = Number(f.quantity) || 0;
+        const cost = Number(f.unitCost) || 0;
+        const upd = await tx.query(
+          `UPDATE "products" SET
+             "costPrice" = CASE
+               WHEN COALESCE("stock",0) + $2 > 0
+                 THEN (COALESCE("stock",0)*COALESCE("costPrice",0) + $2*$3) / (COALESCE("stock",0) + $2)
+               ELSE "costPrice"
+             END,
+             "stock" = COALESCE("stock",0) + $2,
+             "updated" = now()
+           WHERE "_id" = $1 AND "tenant_id" = $4`,
+          [f.product, qty, cost, tenant]
+        );
+        if ((upd.rowCount ?? 0) === 0) {
+          throw Object.assign(new Error(`商品 ${f.product} 不存在，无法回滚采购退货`), { status: 409 });
+        }
+      }
+      await tx.query(
+        `UPDATE "inventories" SET "removed" = true
+         WHERE "removed" = false AND "tenant_id" = $2 AND "sourceType" = 'purchaseReturn' AND "sourceId" = $1`,
+        [id, tenant]
+      );
+
+      // 回滚采购单应付冲减并重算应付状态
+      const purchaseId = typeof row.purchase === 'string' ? row.purchase : row.purchase?._id;
+      const total = round2(Number(row.totalAmount) || 0);
+      if (purchaseId) {
+        const purRes = await tx.query(
+          `SELECT * FROM "purchases" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+          [purchaseId, tenant]
+        );
+        const pur: any = purRes.rows[0];
+        if (pur) {
+          const newReturned = round2(Math.max(0, Number(pur.returnedAmount || 0) - total));
+          const paid = round2(Number(pur.paidAmount) || 0);
+          const payableBase = round2(Number(pur.totalAmount) - newReturned);
+          const payableStatus = paid >= payableBase - 0.005 ? 'settled' : paid > 0 ? 'partial' : 'open';
+          await tx.query(
+            `UPDATE "purchases" SET "returnedAmount" = $2, "payableStatus" = $3, "updated" = now()
+             WHERE "_id" = $1 AND "tenant_id" = $4`,
+            [purchaseId, newReturned, payableStatus, tenant]
+          );
+        }
+      }
+
+      // 原退货凭证经反向凭证冲销（FIN-02）
+      const reversed = await postReversalVoucher(
+        tx,
+        { tenant_id: tenant, source_type: 'purchasereturn', source_id: id },
+        { createdBy: ctx.admin._id, memo: `采购退货撤销，冲销退货凭证 ${row.number || id}` }
+      );
+      scope.trackVoucher(reversed);
+
+      await tx.query(
+        `UPDATE "purchasereturns" SET "removed" = true, "updated" = now()
+         WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+        [id, tenant]
+      );
+      return ok(null, '采购退货单已撤销，库存与应付已回滚，原凭证已冲销');
+    });
+  } catch (err: any) {
+    return fail(err.message || '撤销采购退货失败', err.status || 500);
   }
 }

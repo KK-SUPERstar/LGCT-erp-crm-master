@@ -77,6 +77,7 @@ const MAP: Record<string, Record<string, Handler>> = {
   },
   purchasereturn: {
     create: purchasereturn.create,
+    delete: purchasereturn.remove,
     list: purchasereturn.list,
     eligible: purchasereturn.eligible,
   },

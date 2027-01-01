@@ -147,13 +147,16 @@ def test_registry_and_management_api(srv_client, pg):
     assert by_code["QMS-01"]["status"] == "gap"
     assert by_code["CON-01"]["status"] == "partial"
     assert by_code["WF-01"]["status"] == "partial"
-    # 诚实口径（B-063 一期分阶段）：sale 全路径 + inventory(create/bulkCreate) 实线为 enforced；
-    # 财务/采购/单据状态机等随内核接线分阶段落地（B-064），partial 项如实标注，不虚报 enforced
-    assert data["coverage"]["enforced"] == 4
-    assert data["coverage"]["partial"] == 7
+    # 诚实口径（B-063 一期 + B-064 板块二）：sale/inventory/payment/purchase/purchasereturn/
+    # salesreturn/invoice 内核实线后，PUR-01/FIN-02/FIN-03 升级 enforced；
+    # FIN-01/DOC-01/CON-01/WF-01 的剩余模块接线如实标注 partial，不虚报 enforced
+    assert data["coverage"]["enforced"] == 7
+    assert data["coverage"]["partial"] == 4
     assert data["coverage"]["gap"] == 2
-    for enforced_code in ("INV-01", "INV-02", "SAL-01", "TEN-01"):
+    for enforced_code in ("INV-01", "INV-02", "SAL-01", "TEN-01", "PUR-01", "FIN-02", "FIN-03"):
         assert by_code[enforced_code]["status"] == "enforced", f"{enforced_code} 应为 enforced：{by_code[enforced_code]}"
+    for partial_code in ("FIN-01", "DOC-01", "CON-01", "WF-01"):
+        assert by_code[partial_code]["status"] == "partial", f"{partial_code} 应为 partial：{by_code[partial_code]}"
     for key in ("violations", "reconciliations", "migrationIssues", "idempotencyStats", "voucherStats", "executionStats"):
         assert key in data
 
@@ -390,10 +393,7 @@ def test_idempotency_replay_sale_and_payment(admin_client, pg):
     # main 口径（CAP-GAP-025）：建单只承诺不扣库存；重放断言以单据行数与响应一致性为准
     assert abs(_stock(pg, product["_id"]) - stock_before) < 0.0001, "建单不应扣减库存"
 
-    # B-064 待接线：payment 内核事务接线在后续板块（收款幂等/核销/凭证断言随接线恢复）
-    pytest.skip("B-064 待接线：payment 内核事务接线在后续板块")
-
-    # 收款幂等：确认应收 → 同键提交两次，只收一次、只核销一次
+    # 收款幂等：确认应收 → 同键提交两次，只收一次、只核销一次（B-064 板块二已接线）
     sale_auto = _create_sale(admin_client, client["_id"], barcode, 1, 100, autoReceivableConfirm=True)
     assert sale_auto.status_code == 200, sale_auto.text
     sale_id = sale_auto.json()["result"]["_id"]
@@ -408,7 +408,8 @@ def test_idempotency_replay_sale_and_payment(admin_client, pg):
 
     paid = _q1(pg, 'SELECT COALESCE("paidAmount",0)::numeric FROM "sales" WHERE "_id" = %s', (sale_id,))[0]
     assert abs(float(paid) - 40.0) < 0.001, f"幂等重放导致重复收款：{paid}"
-    pay_row = _voucher(pg, "default", "payment", p1.json()["result"]["_id"])
+    pay_tenant = _tenant_of(pg, "sales", sale_id)
+    pay_row = _voucher(pg, pay_tenant, "payment", p1.json()["result"]["_id"])
     assert pay_row and pay_row[1] == "posted", "收款未生成已过账凭证"
     # 核销流水必须带租户（007 修复回归）
     bad_tenant = _q1(
@@ -515,9 +516,7 @@ def test_con01_tenant_policy_enforces_idempotency(admin_client, srv_client, pg):
             # main 口径（CAP-GAP-025）：建单只承诺不扣库存，出库确认才实扣
             assert abs(_stock(pg, product_id) - stock_before) < 0.0001
 
-            # B-064 待接线：payment 内核事务接线在后续板块（收款幂等强制与核销断言随接线恢复）
-            pytest.skip("B-064 待接线：payment 内核事务接线在后续板块")
-
+            # B-064 板块二已接线：payment 幂等强制与核销断言
             auto = b.post(
                 "/sale/create",
                 headers={"Idempotency-Key": f"sale-auto-{uuid.uuid4().hex[:12]}"},
@@ -720,6 +719,13 @@ def test_sales_return_bounds_and_vouchers(admin_client, pg):
     assert "可退" in over.json().get("message", ""), over.text
     assert abs(_stock(pg, product["_id"]) - 8) < 0.0001, "超退被拒后库存不得变化"
     assert _q1(pg, 'SELECT COUNT(*) FROM "salesreturns" WHERE "sale" = %s AND "removed" = false', (sale_id,))[0] == 0
+    tenant = _tenant_of(pg, "products", product["_id"])
+    assert _q1(
+        pg,
+        """SELECT COUNT(*) FROM "bi_audit_violations"
+            WHERE "tenant_id"=%s AND "invariant_code"='SAL-01' AND "request_id" = %s""",
+        (tenant, req_over),
+    )[0] >= 1, "超退被拒未写入 SAL-01 违规审计"
 
     ret = admin_client.post(
         "/salesreturn/create",
@@ -732,10 +738,22 @@ def test_sales_return_bounds_and_vouchers(admin_client, pg):
     sale_row = _q1(pg, 'SELECT COALESCE("returnDeducted",0)::numeric FROM "sales" WHERE "_id" = %s', (sale_id,))[0]
     assert abs(float(sale_row)) < 0.001
 
+    # 退货成本凭证（创建即回仓回成本）：借 库存商品 / 贷 主营业务成本 = 2×10
+    cost_v = _voucher(pg, tenant, "salesreturn_cost", ret_id)
+    assert cost_v and cost_v[1] == "posted", f"退货成本凭证缺失：{cost_v}"
+    d, c = _voucher_totals(pg, cost_v[0])
+    assert abs(d - 20.0) < 0.001 and abs(c - 20.0) < 0.001, f"退货成本凭证金额异常：{d}/{c}"
+
     fin = admin_client.post(f"/salesreturn/finance/{ret_id}", json={"status": "confirmed"})
     assert fin.status_code == 200, fin.text
     sale_row = _q1(pg, 'SELECT COALESCE("returnDeducted",0)::numeric FROM "sales" WHERE "_id" = %s', (sale_id,))[0]
     assert abs(float(sale_row) - 200.0) < 0.001
+
+    # 财务确认后生成收入冲减凭证：借 主营业务收入 / 贷 应收账款 = 2×100
+    rev_v = _voucher(pg, tenant, "salesreturn_revenue", ret_id)
+    assert rev_v and rev_v[1] == "posted", f"退货收入凭证缺失：{rev_v}"
+    d2, c2 = _voucher_totals(pg, rev_v[0])
+    assert abs(d2 - 200.0) < 0.001 and abs(c2 - 200.0) < 0.001, f"退货收入凭证金额异常：{d2}/{c2}"
 
     # 撤销退货：库存冲销回 8、returnDeducted 回冲归零（与确认对称，main 可用）
     dele = admin_client.delete(f"/salesreturn/delete/{ret_id}")
@@ -744,14 +762,15 @@ def test_sales_return_bounds_and_vouchers(admin_client, pg):
     sale_row2 = _q1(pg, 'SELECT COALESCE("returnDeducted",0)::numeric FROM "sales" WHERE "_id" = %s', (sale_id,))[0]
     assert abs(float(sale_row2)) < 0.001
 
-    # B-064 待接线：salesreturn 凭证（成本/收入/冲销凭证）在后续板块
-    pytest.skip("B-064 待接线：salesreturn 凭证在后续板块")
+    # 删除对称冲销：原成本/收入凭证经反向凭证冲销（FIN-02）
+    for st in ("salesreturn_cost_reversal", "salesreturn_revenue_reversal"):
+        v = _voucher(pg, tenant, st, ret_id)
+        assert v and v[1] == "posted", f"缺少反向凭证 {st}"
 
 
 def test_purchase_return_bounds_and_voucher(admin_client, pg):
     _require_env()
-    # B-064 待接线：purchasereturn 内核事务接线在后续板块（数量边界/凭证/冲销断言随接线恢复）
-    pytest.skip("B-064 待接线：purchasereturn 内核事务接线在后续板块")
+    # B-064 板块二已接线：数量边界/凭证/冲销断言恢复为真断言
     supplier = admin_client.post("/supplier/create", json={"name": unique("BI供应商")}).json()["result"]
     product, barcode = _make_stock(admin_client, 1, cost=10)  # 仅为取得可用商品，采购会再次入库
     purchase = admin_client.post(
@@ -776,7 +795,8 @@ def test_purchase_return_bounds_and_voucher(admin_client, pg):
     assert ret.status_code == 200, ret.text
     ret_id = ret.json()["result"]["_id"]
     assert abs(_stock(pg, product["_id"]) - 4) < 0.0001
-    v = _voucher(pg, "default", "purchasereturn", ret_id)
+    tenant = _tenant_of(pg, "products", product["_id"])
+    v = _voucher(pg, tenant, "purchasereturn", ret_id)
     assert v and v[1] == "posted", f"采购退货凭证缺失：{v}"
     d, c = _voucher_totals(pg, v[0])
     assert abs(d - 20.0) < 0.001 and abs(c - 20.0) < 0.001, f"采购退货凭证金额异常：{d}/{c}"
@@ -792,8 +812,8 @@ def test_purchase_return_bounds_and_voucher(admin_client, pg):
     assert _q1(
         pg,
         """SELECT COUNT(*) FROM "bi_audit_violations"
-            WHERE "tenant_id"='default' AND "invariant_code"='PUR-01' AND "request_id" = %s""",
-        (req_over,),
+            WHERE "tenant_id"=%s AND "invariant_code"='PUR-01' AND "request_id" = %s""",
+        (tenant, req_over,),
     )[0] >= 1
 
     returned = _q1(pg, 'SELECT COALESCE("returnedAmount",0)::numeric FROM "purchases" WHERE "_id" = %s', (pid,))[0]
@@ -809,16 +829,16 @@ def test_purchase_return_bounds_and_voucher(admin_client, pg):
         (pid,),
     )
     assert abs(float(pur_row[0])) < 0.001 and pur_row[1] == "open", pur_row
-    rev = _voucher(pg, "default", "purchasereturn_reversal", ret_id)
+    rev = _voucher(pg, tenant, "purchasereturn_reversal", ret_id)
     assert rev and rev[1] == "posted", f"缺少采购退货冲销凭证：{rev}"
     rd, rc = _voucher_totals(pg, rev[0])
     assert abs(rd - 20.0) < 0.001 and abs(rc - 20.0) < 0.001, f"采购退货冲销凭证金额异常：{rd}/{rc}"
     active_flows = _q1(
         pg,
         """SELECT COUNT(*) FROM "inventories"
-            WHERE "tenant_id"='default' AND "sourceType"='purchaseReturn'
+            WHERE "tenant_id"=%s AND "sourceType"='purchaseReturn'
               AND "sourceId" = %s AND "removed" = false""",
-        (ret_id,),
+        (tenant, ret_id,),
     )[0]
     assert active_flows == 0, f"撤销后原退货出库流水应失效：{active_flows}"
     assert admin_client.delete(f"/purchasereturn/delete/{ret_id}").status_code == 404
@@ -827,8 +847,7 @@ def test_purchase_return_bounds_and_voucher(admin_client, pg):
 def test_purchase_receive_and_return_concurrency(admin_client, pg):
     """并发收货只入库一次；并发退货不得超退（行锁 + 幂等）。"""
     _require_env()
-    # B-064 待接线：purchasereturn 内核事务接线在后续板块（并发收货/退货断言随接线恢复）
-    pytest.skip("B-064 待接线：purchasereturn 内核事务接线在后续板块")
+    # B-064 板块二已接线：并发收货/退货断言恢复为真断言
     supplier = admin_client.post("/supplier/create", json={"name": unique("CONC供应商")}).json()["result"]
     product, _ = _make_stock(admin_client, 1, cost=10)
     purchase_resp = admin_client.post(
@@ -854,17 +873,18 @@ def test_purchase_receive_and_return_concurrency(admin_client, pg):
     assert all(r.status_code == 200 for r in received), [r.text[:200] for r in received]
     # 初始库存 1 + 入库 5 = 6；只允许入库一次
     assert abs(_stock(pg, product["_id"]) - 6) < 0.0001
+    tenant = _tenant_of(pg, "products", product["_id"])
     flow_count = _q1(
         pg,
         """SELECT COUNT(*) FROM "inventories"
-            WHERE "tenant_id"='default' AND "sourceType"='purchase' AND "sourceId" = %s AND "removed"=false""",
-        (pid,),
+            WHERE "tenant_id"=%s AND "sourceType"='purchase' AND "sourceId" = %s AND "removed"=false""",
+        (tenant, pid),
     )[0]
     voucher_count = _q1(
         pg,
         """SELECT COUNT(*) FROM "fin_vouchers"
-            WHERE "tenant_id"='default' AND "source_type"='purchase' AND "source_id" = %s""",
-        (pid,),
+            WHERE "tenant_id"=%s AND "source_type"='purchase' AND "source_id" = %s""",
+        (tenant, pid),
     )[0]
     assert flow_count == 1 and voucher_count == 1, f"重复入库/重复凭证：{flow_count}/{voucher_count}"
 
@@ -908,25 +928,30 @@ def test_purchase_workflow_guard_and_execution_evidence(admin_client, pg):
     blocked = admin_client.post(f"/purchase/receive/{pid}", headers={"X-Request-Id": req_id}, json={})
     assert blocked.status_code == 400, blocked.text
     assert "审核" in blocked.json().get("message", ""), blocked.text
-    # WF-01 违规审计与执行证据随 purchase 内核接线在 B-064 落地，此处只验证业务守卫拒绝
+    # WF-01 违规审计（B-064 板块二：拒绝计入内核违规审计）
+    assert _q1(
+        pg,
+        """SELECT COUNT(*) FROM "bi_audit_violations"
+            WHERE "tenant_id"=%s AND "invariant_code"='WF-01' AND "request_id" = %s""",
+        (_tenant_of(pg, "purchases", pid), req_id),
+    )[0] >= 1
 
     assert admin_client.post(f"/purchase/audit/{pid}", json={"status": "approved"}).status_code == 200
     received = admin_client.post(f"/purchase/receive/{pid}", json={})
     assert received.status_code == 200, received.text
 
-    # B-064 待接线：purchase 执行证据（bi_execution_log）与采购凭证随内核接线在后续板块
-    pytest.skip("B-064 待接线：purchase 执行证据与凭证在后续板块")
-
+    # 执行证据（bi_execution_log）：审核门禁/采购一致性/状态流转/凭证平衡四码齐全
+    tenant = _tenant_of(pg, "purchases", pid)
     rows = _qa(
         pg,
         """SELECT DISTINCT "invariant_code" FROM "bi_execution_log"
-            WHERE "tenant_id"='default' AND "detail" ->> 'purchaseId' = %s""",
-        (pid,),
+            WHERE "tenant_id"=%s AND "detail" ->> 'purchaseId' = %s""",
+        (tenant, pid),
     )
     executed = {r[0] for r in rows}
     assert {"WF-01", "PUR-01", "DOC-01", "FIN-01"}.issubset(executed), f"执行证据缺失：{executed}"
 
-    v = _voucher(pg, "default", "purchase", pid)
+    v = _voucher(pg, tenant, "purchase", pid)
     assert v and v[1] == "posted"
     d, c = _voucher_totals(pg, v[0])
     assert d > 0 and abs(d - c) < 0.0001
@@ -975,8 +1000,29 @@ def test_document_invalid_transition_rejected(admin_client, pg):
         (tenant, req_id),
     )[0] >= 1
 
-    # B-064 待接线：invoice 状态机内核接线在后续板块（发票非法流转断言随接线恢复）
-    pytest.skip("B-064 待接线：invoice 状态机内核接线在后续板块")
+    # B-064 板块二已接线：invoice DOC-01 状态机（draft→paid 合法；paid→cancelled 终态反向拒绝）
+    inv = admin_client.post(
+        "/invoice/create",
+        json={"client": client["_id"], "items": [{"quantity": 1, "price": 10}]},
+    )
+    assert inv.status_code == 200, inv.text
+    inv_id = inv.json()["result"]["_id"]
+    inv_paid = admin_client.patch(f"/invoice/update/{inv_id}", json={"status": "paid"})
+    assert inv_paid.status_code == 200, inv_paid.text
+    inv_req = f"doc01-inv-{uuid.uuid4().hex[:12]}"
+    bad_inv = admin_client.patch(
+        f"/invoice/update/{inv_id}",
+        headers={"X-Request-Id": inv_req},
+        json={"status": "cancelled"},
+    )
+    assert bad_inv.status_code == 400, f"发票非法状态流转应拒绝：{bad_inv.status_code} {bad_inv.text}"
+    assert "DOC-01" in bad_inv.json().get("message", ""), bad_inv.text
+    assert _q1(
+        pg,
+        """SELECT COUNT(*) FROM "bi_audit_violations"
+            WHERE "tenant_id"=%s AND "invariant_code"='DOC-01' AND "request_id" = %s""",
+        (_tenant_of(pg, "invoices", inv_id), inv_req),
+    )[0] >= 1
 
 
 # ---------------------------------------------------------------------------

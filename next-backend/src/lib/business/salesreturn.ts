@@ -21,6 +21,9 @@ import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
 import { generateInTx } from './creditnote';
+import { runBusinessTransaction, buildBusinessTxMeta } from '@/lib/business-integrity/transaction';
+import { BusinessIntegrityError } from '@/lib/business-integrity/types';
+import { postJournalEntry, postReversalVoucher, ACCOUNTS } from '@/lib/business-integrity/domain-invariants/finance';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /** 反向扣回退货入库的库存，并冲销入库流水（幂等：流水已冲销则直接返回） */
@@ -121,7 +124,10 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   }
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'salesreturn',
+      action: 'create',
+    }), async (tx, scope) => {
       const saleRes = await tx.query(
         `SELECT * FROM "sales" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [saleId, tenant]
@@ -156,7 +162,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         const left = sold - already;
         if (p.quantity > left) missing.push(`「${p.name}」可退 ${Math.max(0, left)} 件，本次申请 ${p.quantity} 件`);
       }
-      if (missing.length) throw Object.assign(new Error(`退货数量超出可退范围：${missing.join('；')}`), { status: 400 });
+      if (missing.length) throw new BusinessIntegrityError(`退货数量超出可退范围：${missing.join('；')}`, { status: 400, invariantCode: 'SAL-01' });
 
       // 锁定退货单价 = 原单该商品加权平均单价，防止前端改价逃税/虚增冲减
       for (const p of prepared) {
@@ -193,6 +199,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       // 回补库存（B-063 口径统一：products.stock 为全仓合计，各仓回补都计入，与出库/作废一致）
       const retWh = String(body.warehouse || 'default').trim() || 'default';
       for (const p of prepared) {
+        scope.trackProduct(p.productId);
         await tx.query(
           `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
            WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
@@ -221,6 +228,23 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         );
       }
 
+      // 退货成本凭证（FIN-01）：借 库存商品 / 贷 主营业务成本（货物回仓、成本回冲，B-064 板块二）
+      if (totalCost > 0) {
+        const costVoucherId = await postJournalEntry(tx, {
+          tenantId: tenant,
+          sourceType: 'salesreturn_cost',
+          sourceId: returnId,
+          date: date ? new Date(date) : new Date(),
+          lines: [
+            { accountCode: ACCOUNTS.INVENTORY.code, accountName: ACCOUNTS.INVENTORY.name, debit: totalCost, memo: `退货回仓 #${number}` },
+            { accountCode: ACCOUNTS.COGS.code, accountName: ACCOUNTS.COGS.name, credit: totalCost, memo: '冲回销售成本' },
+          ],
+          memo: `销售退货成本凭证 #${number}`,
+          createdBy: ctx.admin._id,
+        });
+        scope.trackVoucher(costVoucherId);
+      }
+
       const created = await tx.query(
         `SELECT * FROM "salesreturns" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [returnId, tenant]
@@ -238,7 +262,10 @@ export async function finance(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'salesreturn',
+      action: `finance:${id}`,
+    }), async (tx, scope) => {
       const r = await tx.query(
         `SELECT * FROM "salesreturns" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
@@ -294,11 +321,36 @@ export async function finance(ctx: Ctx): Promise<NextResponse> {
             );
             // 生成贷项凭证（CAP-GAP-020 returns.credit_note）：按原销售行项目精确反冲收入、销项税与成本
             await generateInTx(tx, tenant, row, ctx.admin._id);
+
+            // 退货收入冲减凭证（FIN-01）：借 主营业务收入 / 贷 应收账款（B-064 板块二）
+            const revenue = round2(Number(row.totalAmount) || 0);
+            if (revenue > 0) {
+              const revenueVoucherId = await postJournalEntry(tx, {
+                tenantId: tenant,
+                sourceType: 'salesreturn_revenue',
+                sourceId: id,
+                date: row.date ? new Date(row.date) : new Date(),
+                lines: [
+                  { accountCode: ACCOUNTS.REVENUE.code, accountName: ACCOUNTS.REVENUE.name, debit: revenue, memo: `退货冲减收入 #${row.number || id}` },
+                  { accountCode: ACCOUNTS.AR.code, accountName: ACCOUNTS.AR.name, credit: revenue, memo: '冲减应收账款' },
+                ],
+                memo: `销售退货收入凭证 #${row.number || id}`,
+                createdBy: ctx.admin._id,
+              });
+              scope.trackVoucher(revenueVoucherId);
+            }
           }
         }
       } else if (row.warehouseStatus === 'confirmed') {
         // 驳回：把创建时回补的库存反向扣回，保证账实一致
         await rollbackInTx(tx, id, tenant);
+        // 库存再次出库：同步冲销退货成本凭证（FIN-02）
+        const costReversed = await postReversalVoucher(
+          tx,
+          { tenant_id: tenant, source_type: 'salesreturn_cost', source_id: id },
+          { createdBy: ctx.admin._id, memo: `退货驳回，冲销退货成本凭证 ${row.number || id}` }
+        );
+        scope.trackVoucher(costReversed);
       }
 
       const updated = await tx.query(
@@ -322,7 +374,10 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'salesreturn',
+      action: `remove:${id}`,
+    }), async (tx, scope) => {
       const r = await tx.query(
         `SELECT * FROM "salesreturns" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
@@ -366,6 +421,20 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
 
       // 回滚创建时回补的库存（幂等：pending/confirmed 回滚，rejected 已回滚过则跳过）
       await rollbackInTx(tx, id, tenant);
+
+      // 原凭证经反向凭证冲销（FIN-02）：成本凭证必冲，收入凭证仅财务确认后存在
+      const costReversed = await postReversalVoucher(
+        tx,
+        { tenant_id: tenant, source_type: 'salesreturn_cost', source_id: id },
+        { createdBy: ctx.admin._id, memo: `销售退货删除，冲销退货成本凭证 ${row.number || id}` }
+      );
+      scope.trackVoucher(costReversed);
+      const revenueReversed = await postReversalVoucher(
+        tx,
+        { tenant_id: tenant, source_type: 'salesreturn_revenue', source_id: id },
+        { createdBy: ctx.admin._id, memo: `销售退货删除，冲销退货收入凭证 ${row.number || id}` }
+      );
+      scope.trackVoucher(revenueReversed);
 
       const del = await tx.query(
         `UPDATE "salesreturns" SET "removed" = true, "updated" = now()

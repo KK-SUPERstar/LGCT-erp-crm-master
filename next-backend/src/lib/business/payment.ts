@@ -4,7 +4,6 @@
  * 2026-11-19：新增 remove（收款冲销），删除收款必须同步回冲单据金额。
  */
 import { NextResponse } from 'next/server';
-import { queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2 } from '@/lib/db/num';
 import { toCents, centsToNumber, subCents } from '@/lib/db/money';
@@ -13,6 +12,9 @@ import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
 import { recalcSettlement } from './settlement';
+import { runBusinessTransaction, buildBusinessTxMeta, extractIdempotencyKey } from '@/lib/business-integrity/transaction';
+import { requestHash } from '@/lib/platform/idempotency';
+import { postJournalEntry, postReversalVoucher, ACCOUNTS } from '@/lib/business-integrity/domain-invariants/finance';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
@@ -34,9 +36,15 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
   }
 
   const date = body.date || new Date();
+  const idemKey = extractIdempotencyKey(ctx.req);
 
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'payment',
+      action: 'create',
+      idempotencyKey: idemKey || null,
+      requestHash: requestHash(body),
+    }), async (tx, scope) => {
       const last = await tx.query(
         `SELECT "number" FROM "payments" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
         [tenant]
@@ -123,6 +131,21 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
           );
         }
 
+        // 收款过账复式凭证（FIN-01）：借 银行存款 / 贷 应收账款（B-064 板块二）
+        const voucherId = await postJournalEntry(tx, {
+          tenantId: tenant,
+          sourceType: 'payment',
+          sourceId: paymentId,
+          date,
+          lines: [
+            { accountCode: ACCOUNTS.CASH.code, accountName: ACCOUNTS.CASH.name, debit: amount, memo: `收款 #${number}` },
+            { accountCode: ACCOUNTS.AR.code, accountName: ACCOUNTS.AR.name, credit: amount, memo: '冲减应收账款' },
+          ],
+          memo: `收款单 #${number}`,
+          createdBy: ctx.admin._id,
+        });
+        scope.trackVoucher(voucherId);
+
         const payment = (await tx.query(
           `SELECT * FROM "payments" WHERE "_id" = $1 AND "tenant_id" = $2`,
           [paymentId, tenant]
@@ -180,6 +203,21 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
         [invoiceId, paymentStatus, tenant]
       );
 
+      // 发票收款过账复式凭证（FIN-01）：借 银行存款 / 贷 应收账款（B-064 板块二）
+      const invVoucherId = await postJournalEntry(tx, {
+        tenantId: tenant,
+        sourceType: 'payment',
+        sourceId: paymentId,
+        date,
+        lines: [
+          { accountCode: ACCOUNTS.CASH.code, accountName: ACCOUNTS.CASH.name, debit: amount, memo: `收款 #${number}` },
+          { accountCode: ACCOUNTS.AR.code, accountName: ACCOUNTS.AR.name, credit: amount, memo: '冲减应收账款' },
+        ],
+        memo: `收款单（发票）#${number}`,
+        createdBy: ctx.admin._id,
+      });
+      scope.trackVoucher(invVoucherId);
+
       const payment = (await tx.query(
         `SELECT * FROM "payments" WHERE "_id" = $1 AND "tenant_id" = $2`,
         [paymentId, tenant]
@@ -199,13 +237,16 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   try {
-    return await withTransaction(async (tx) => {
+    return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
+      entity: 'payment',
+      action: `remove:${id}`,
+    }), async (tx, scope) => {
       const p = await tx.query(
         `SELECT * FROM "payments" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
         [id, tenant]
       );
       const pay = p.rows[0];
-      if (!pay) return fail('未找到该收款记录', 404);
+      if (!pay) throw Object.assign(new Error('未找到该收款记录'), { status: 404 });
 
       const amount = round2(Number(pay.amount) || 0);
       const saleId = pay.sale && typeof pay.sale === 'string' ? pay.sale : pay.sale?._id;
@@ -217,7 +258,7 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
           [saleId, tenant]
         );
         const sale = s.rows[0];
-        if (!sale) return fail('关联销售单不存在或已删除', 404);
+        if (!sale) throw Object.assign(new Error('关联销售单不存在或已删除'), { status: 404 });
 
         const paid = round2(Number(sale.paidAmount) || 0);
         // 自动核销模式下不再阻止删除：删除收款同步回退核销额，负数流水由 recalcSettlement 自动补写
@@ -247,7 +288,7 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
           [invoiceId, tenant]
         );
         const inv = i.rows[0];
-        if (!inv) return fail('关联发票不存在或已删除', 404);
+        if (!inv) throw Object.assign(new Error('关联发票不存在或已删除'), { status: 404 });
         const credit = round2(Math.max(0, Number(inv.credit) - amount));
         const maxAmount = round2(Number(inv.total) - Number(inv.discount));
         const paymentStatus = maxAmount <= 0.005 ? 'paid' : credit >= maxAmount - 0.005 ? 'paid' : credit > 0 ? 'partially' : 'unpaid';
@@ -258,6 +299,14 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
           [invoiceId, credit, paymentStatus, id, tenant]
         );
       }
+
+      // 收款冲销过账反向凭证（FIN-02：已过账凭证只能反向冲销，B-064 板块二）
+      const reversed = await postReversalVoucher(
+        tx,
+        { tenant_id: tenant, source_type: 'payment', source_id: id },
+        { createdBy: ctx.admin._id, memo: `收款冲销 #${pay.number || id}` }
+      );
+      scope.trackVoucher(reversed);
 
       await tx.query(
         `UPDATE "payments" SET "removed" = true, "updated" = now() WHERE "_id" = $1 AND "tenant_id" = $2`,
