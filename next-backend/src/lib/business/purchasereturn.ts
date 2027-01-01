@@ -344,6 +344,8 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
         scope.trackProduct(f.product);
         const qty = Number(f.quantity) || 0;
         const cost = Number(f.unitCost) || 0;
+        // 成本按流水记录的 unitCost 重新掺入移动加权：出库冲回的标准处理；
+        // 中间若还有其他出入库，此为近似复原（stock 回到退货前且无其他变动时精确复原）。
         const upd = await tx.query(
           `UPDATE "products" SET
              "costPrice" = CASE
