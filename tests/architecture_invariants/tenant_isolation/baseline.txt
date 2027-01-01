@@ -1,0 +1,11 @@
+# tenant_isolation baseline
+#
+# 用途：登记「业务层 SQL 尚未带 tenant_id」的存量缺口，形成只减不增的棘轮。
+# 规则：新增缺口必须直接修代码，不允许往这里追加；修好一条就删掉对应行。
+# 生成：2027-01-01 从 main 现状一次性播种（源自归档分支 feature/policy-adapter-foundation）
+# 条目数：4
+
+next-backend/src/lib/business/client.ts::b8346f4d1796
+next-backend/src/lib/business/inventory.ts::c5cd9b66459d
+next-backend/src/lib/business/inventory.ts::f1c339b7b816
+next-backend/src/lib/business/match.ts::46c1b7c977c4
