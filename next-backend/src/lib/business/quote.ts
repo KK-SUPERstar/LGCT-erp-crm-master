@@ -10,6 +10,7 @@ import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2, round4 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
+import { lockActiveProductsForReference } from './productReferenceLock';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
@@ -25,6 +26,15 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   try {
     return await withTransaction(async (tx) => {
+      // 引用锁定协议（L-1）引用侧：写入报价前 FOR SHARE 锁定目标商品（与 product.remove 的 FOR UPDATE 互斥）
+      const missingProducts = await lockActiveProductsForReference(
+        tx,
+        tenant,
+        (items as any[]).map((it) => it.product)
+      );
+      if (missingProducts.length) {
+        return fail(`商品不存在或已删除，无法引用：${missingProducts.join('、')}`, 400);
+      }
       const last = await tx.query(
         `SELECT "number" FROM "quotes" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
         [tenant]

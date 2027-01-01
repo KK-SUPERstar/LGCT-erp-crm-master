@@ -10,6 +10,7 @@ import { NextResponse } from 'next/server';
 import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { allocateNumber } from '@/lib/db/counter';
 import { genId, round2, round4 } from '@/lib/db/num';
+import { lockActiveProductsForReference } from './productReferenceLock';
 import { resolveTenant } from '@/lib/db/tenant';
 import { resolveDocumentCurrency } from '@/lib/db/currency';
 import { ok, fail, notFound } from '@/lib/http/response';
@@ -75,6 +76,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   try {
     return await withTransaction(async (tx) => {
+      // 引用锁定协议（L-1）引用侧：先 FOR SHARE 锁定供应商与商品再写入（与 product.remove/supplier.remove 的 FOR UPDATE 互斥）
+      const supLock = await tx.query(
+        `SELECT "_id" FROM "suppliers" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR SHARE`,
+        [supplier, tenant]
+      );
+      if (!supLock.rows.length) return fail('供货商不存在或已删除', 400);
+      const missingProducts = await lockActiveProductsForReference(tx, tenant, prepared.map((p) => p.productId));
+      if (missingProducts.length) {
+        return fail(`商品不存在或已删除，无法引用：${missingProducts.join('、')}`, 400);
+      }
       const last = await tx.query(
         `SELECT "number" FROM "purchases" WHERE "tenant_id" = $1 ORDER BY "number" DESC NULLS LAST LIMIT 1`,
         [tenant]

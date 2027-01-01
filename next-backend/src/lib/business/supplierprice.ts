@@ -4,11 +4,12 @@
  * 多租户：报价、商品与调价历史均限定在当前租户；审批中心调用时显式传 tenant。
  */
 import { NextResponse } from 'next/server';
-import { query, queryOne, execute } from '@/lib/db/pool';
+import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { resolveTenant, DEFAULT_TENANT } from '@/lib/db/tenant';
 import { genId, round2 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
 import { json } from '@/lib/http/req';
+import { lockActiveProductsForReference } from './productReferenceLock';
 import type { Ctx } from '@/lib/http/crudHandler';
 
 /**
@@ -41,6 +42,13 @@ export async function applyApprovedPrice(
   );
   const product: any = productList[0];
   if (!product) return null;
+
+  // 引用锁定协议（L-1）：改价落库前 FOR SHARE 锁定商品（与 product.remove 的 FOR UPDATE 互斥）。
+  // 仅在事务内调用时加锁（两条调用路径 approval/review 均已传入 tx）。
+  if (tx) {
+    const missing = await lockActiveProductsForReference(tx, tenant, [quote.product]);
+    if (missing.length) return null;
+  }
 
   const cost = round2(quote.costPrice);
   const retail = round2(quote.retailPrice);
@@ -85,7 +93,9 @@ export async function review(ctx: Ctx): Promise<NextResponse> {
     [id, status, ctx.admin._id, body.note || null, tenant]
   );
 
-  const landed = status === 'approved' ? await applyApprovedPrice(id, ctx.admin._id, undefined, tenant) : null;
+  const landed = status === 'approved'
+    ? await withTransaction(async (tx) => applyApprovedPrice(id, ctx.admin._id, tx, tenant))
+    : null;
 
   const row = await queryOne(
     `SELECT * FROM "supplierprices" WHERE "_id" = $1 AND "tenant_id" = $2`,
