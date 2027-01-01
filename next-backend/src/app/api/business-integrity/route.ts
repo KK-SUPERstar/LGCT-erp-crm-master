@@ -5,9 +5,11 @@
  * 本租户自己的总账凭证链（fin_vouchers）、违规审计（bi_audit_violations）、对账运行
  * （bi_reconciliation_runs）三张只读切片；注册表/策略/对账触发等治理能力只属于管理平面。
  * 租户隔离：所有查询强制 tenant_id = 当前登录租户，跨租户数据不可见。
- * 权限：登录即可读自己的财务凭证与违规记录（只读、无个人敏感字段），与应收台账等财务页同受众。
+ * 权限：登录且具备财务（finance）模块权限才可读本租户凭证链与违规记录（与应收台账同口径）；
+ * 违规/对账视图同门禁，避免纯仓库号等非财务角色直读全租户凭证。
  */
 import { authenticate } from '@/lib/auth';
+import { requireModule } from '@/lib/auth/guard';
 import { query } from '@/lib/db/pool';
 import { resolveTenant } from '@/lib/db/tenant';
 import { ok, fail, unauthorized } from '@/lib/http/response';
@@ -18,6 +20,9 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const admin = await authenticate(req);
   if (!admin) return unauthorized();
+  // 财务数据切片只对具备财务模块权限的角色开放（B-066 复审 M-2），与应收/应付台账同口径。
+  const denied = requireModule(admin, 'finance');
+  if (denied) return denied;
   const tenant = assertSafeTenantId(resolveTenant(admin?.tenantId, req));
   const view = new URL(req.url).searchParams.get('view') || 'vouchers';
 
@@ -35,15 +40,20 @@ export async function GET(req: Request) {
             LIMIT 200`,
           [tenant]
         );
-        const lines = await query(
-          `SELECT l."_id", l."voucher_id", l."line_no", l."account_code", l."account_name",
-                  l."debit", l."credit", l."memo"
-             FROM "fin_voucher_lines" l
-            WHERE l."tenant_id" = $1
-              AND l."voucher_id" IN (SELECT "_id" FROM "fin_vouchers" WHERE "tenant_id" = $1 LIMIT 200)
-            ORDER BY l."voucher_id", l."line_no"`,
-          [tenant]
-        );
+        // 分录按外层已排序+限量后的凭证 id 集取（B-066 复审 M-1）：旧 IN (SELECT ... LIMIT 200)
+        // 无 ORDER BY，与外层排序结果错位，导致部分展示凭证分录为空。
+        const voucherIds = (vouchers as any[]).map((v) => String(v._id));
+        const lines = voucherIds.length
+          ? await query(
+              `SELECT l."_id", l."voucher_id", l."line_no", l."account_code", l."account_name",
+                      l."debit", l."credit", l."memo"
+                 FROM "fin_voucher_lines" l
+                WHERE l."tenant_id" = $1
+                  AND l."voucher_id" = ANY($2::varchar[])
+                ORDER BY l."voucher_id", l."line_no"`,
+              [tenant, voucherIds]
+            )
+          : [];
         const byVoucher = new Map<string, any[]>();
         for (const line of lines as any[]) {
           const list = byVoucher.get(line.voucher_id) || [];

@@ -162,7 +162,7 @@ export default function IntegrityPage() {
         <div className="space-y-4">
           <SectionCard
             title={`总账凭证链（${vouchers.length}）`}
-            hint="点击凭证行展开借贷分录；已过账凭证不可修改，冲销以反向凭证呈现。"
+            hint="点击凭证行展开借贷分录；已过账凭证不可修改，冲销以反向凭证呈现。仅展示最近 200 张凭证（按凭证日期倒序）。"
             padding={false}
           >
             {loading ? (
