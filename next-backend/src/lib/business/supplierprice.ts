@@ -124,9 +124,9 @@ export async function applyApprovedPrice(
 
   for (const ch of changes) {
     await run(
-      `INSERT INTO "pricechanges" ("_id","removed","tenant_id","product","productName","field","oldValue","newValue","source","reason","operator","updated","created")
-       VALUES ($1,false,$2,$3,$4,$5,$6,$7,'supplierQuote',$8,$9,now(),now())`,
-      [genId(), tenant, product._id, product.name || null, ch.field, ch.oldValue, ch.newValue, `供应商报价单 ${quoteId} 审核通过`, adminId]
+      `INSERT INTO "pricechanges" ("_id","removed","tenant_id","createdBy","product","oldPrice","newPrice","reason","date","updated","created")
+       VALUES ($1,false,$2,$3,$4,$5,$6,$7,now(),now(),now())`,
+      [genId(), tenant, adminId, product._id, ch.oldValue, ch.newValue, `供应商报价单 ${quoteId} 审核通过：${ch.field}`, ]
     );
   }
 
@@ -138,11 +138,13 @@ export async function review(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
-  await execute(
+  const touched = await execute(
     `UPDATE "supplierprices" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4, "updated" = now()
      WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
     [id, status, ctx.admin._id, body.note || null, tenant]
   );
+  // TEN-01 语义：跨租户/不存在的报价一律按不存在处理（404）
+  if ((touched ?? 0) === 0) return fail('未找到该报价', 404);
 
   const landed = status === 'approved'
     ? await withTransaction(async (tx) => applyApprovedPrice(id, ctx.admin._id, tx, tenant))

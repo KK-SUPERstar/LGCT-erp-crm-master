@@ -1083,6 +1083,20 @@ def test_cross_tenant_access_denied(admin_client, pg):
             assert b.get(f"/product/read/{product['_id']}").status_code in (400, 404)
             assert b.get(f"/client/read/{client['_id']}").status_code in (400, 404)
 
+            # B-065 回归：审核/审价类写接口跨租户一律 404（不再 200+result:null），且不产生任何写入
+            quote = admin_client.post(
+                "/quote/create",
+                json={"client": client["_id"], "items": [{"barcode": barcode, "quantity": 1, "price": 12}]},
+            ).json()["result"]
+            assert b.post(f"/quote/review/{quote['_id']}", json={"status": "approved"}).status_code == 404
+            assert b.post(f"/product/review/{product['_id']}", json={"status": "approved"}).status_code == 404
+            assert b.post(
+                f"/product/submitPrice/{product['_id']}",
+                json={"costPrice": 11, "retailPrice": 22},
+            ).status_code == 404
+            assert _q1(pg, 'SELECT "auditStatus" FROM "products" WHERE "_id" = %s', (product["_id"],))[0] != "pending", "跨租户审价不得改动原商品"
+            assert _q1(pg, 'SELECT "status" FROM "quotes" WHERE "_id" = %s', (quote["_id"],))[0] != "approved", "跨租户审核不得改动原报价单"
+
         assert abs(_stock(pg, product["_id"]) - before_stock) < 0.0001, "跨租户请求改变了默认租户库存"
         sale_row = _q1(pg, 'SELECT "removed","status" FROM "sales" WHERE "_id" = %s', (sale_id,))
         assert sale_row and sale_row[0] is False, "跨租户请求删除了默认租户单据"

@@ -293,11 +293,7 @@ def test_pricing_and_supplier_quotes_are_tenant_scoped(admin_client, tenant_admi
         (default_product["_id"], tenant),
     )[0] == 0
 
-    # main 缺陷（见报告）：pricing/adjust 向 pricechanges 写入列名 productName/field/oldValue/
-    # newValue/source/operator，与 main 库 pricechanges 实际列（oldPrice/newPrice/date...）不一致，
-    # 租户内调价必现 500；待主线程核实修复后恢复租户内调价/保存断言段。
-    pytest.skip("main 缺陷：pricing/adjust 写入 pricechanges 列名与库表不一致，租户内调价 500")
-
+    # 51eac94 已修复 pricing/adjust 列名（对齐 pricechanges 实际 schema），恢复租户内调价断言段。
     own_product = create_product(other, unique("独立租户定价商品"), unique("BC-PRICE-TENANT"))
     own_adjust = other.post(
         "/pricing/adjust",
@@ -317,11 +313,7 @@ def test_pricing_and_supplier_quotes_are_tenant_scoped(admin_client, tenant_admi
     assert float(own_change[1]) == 12
     assert float(own_change[2]) == 18.5
 
-    # main 缺陷（见报告）：supplierprice/create 走通用 CRUD，supplierprices 表无 date 列，
-    # 通用创建注入 data.date 导致 INSERT 报错 500；分支的自定义 supplierprice/create 未合入 main。
-    # 供应商报价租户隔离断言待缺陷修复/接口合入后恢复。
-    pytest.skip("main 缺陷：supplierprice/create 通用创建 500（supplierprices 缺 date 列），待主线程核实")
-
+    # 51eac94 已修复 supplierprice/create（专用事务接口，不再注入 date 列），恢复报价租户隔离断言段。
     default_supplier_resp = admin_client.post("/supplier/create", json={"name": unique("默认租户报价供应商")})
     assert default_supplier_resp.status_code == 200, default_supplier_resp.text
     default_supplier = default_supplier_resp.json()["result"]
@@ -368,7 +360,8 @@ def test_pricing_and_supplier_quotes_are_tenant_scoped(admin_client, tenant_admi
         f"/supplierprice/update/{own_quote['_id']}",
         json={"product": default_product["_id"]},
     )
-    assert cross_reference_update.status_code == 400, cross_reference_update.text
+    # 供应商报价走专用业务接口，通用 update 被既有守卫拒绝（403）；跨租户引用必须被拒且不产生写入。
+    assert cross_reference_update.status_code in (400, 403), cross_reference_update.text
     assert _q1(
         pg, 'SELECT "product" FROM "supplierprices" WHERE "_id" = %s', (own_quote["_id"],)
     )[0] == own_product["_id"]
@@ -438,9 +431,7 @@ def test_finance_payment_settlement_and_approval_are_tenant_scoped(admin_client,
     )
     assert invoice_resp.status_code == 200, invoice_resp.text
     default_invoice = invoice_resp.json()["result"]
-    # main 缺陷：supplierprice/create 500（同 test_pricing 缺陷），审批中心供应商报价段跳过
-    pytest.skip("main 缺陷：supplierprice/create 通用创建 500，审批中心供应商报价段待缺陷修复后恢复")
-
+    # 51eac94 已修复 supplierprice/create（专用事务接口），恢复供应商报价断言段。
     default_quote_resp = admin_client.post(
         "/supplierprice/create",
         json={
@@ -654,10 +645,7 @@ def test_purchase_chain_is_tenant_scoped(admin_client, tenant_admin, pg):
     assert own_ret.status_code == 200, own_ret.text
     own_ret_id = own_ret.json()["result"]["_id"]
     assert own_ret.json()["result"]["tenant_id"] == tenant
-    # main 的 purchasereturn/delete 走通用软删除（无库存/returnedAmount 回滚），
-    # 撤销回滚语义随 purchasereturn 内核接线在 B-064 落地
-    pytest.skip("B-064 待接线：purchasereturn 撤销回滚在后续板块")
-
+    # B-064（c3b6e9a）已落地 purchasereturn.remove：撤销回补库存/回滚 returnedAmount/反向冲销凭证
     undone = other.delete(f"/purchasereturn/delete/{own_ret_id}")
     assert undone.status_code == 200, undone.text
     assert float(_q1(pg, 'SELECT "stock" FROM "products" WHERE "_id" = %s', (own_product["_id"],))[0]) == 2

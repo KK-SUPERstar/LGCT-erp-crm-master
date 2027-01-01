@@ -46,7 +46,7 @@ export function buildBusinessTxMeta(ctx: Ctx, override?: Partial<BusinessTxMeta>
     tenantId,
     actorId: ctx.admin?._id || null,
     entity: ctx.entity,
-    action: `${ctx.entity}.${ctx.action}${ctx.id ? `:${ctx.id}` : ''}`,
+    action: `${ctx.action}${ctx.id ? `:${ctx.id}` : ''}`,
     idempotencyKey: extractIdempotencyKey(ctx.req),
     requestId: ctx.req.headers.get('x-request-id') || randomUUID(),
     requestPath: `${new URL(ctx.req.url).pathname}${ctx.id ? `#${ctx.id}` : ''}`,
@@ -63,13 +63,13 @@ export async function assertRequestIdempotencyPolicy(ctx: Ctx): Promise<void> {
   if (!(await isIdempotencyRequired(tenantId, ctx.entity))) return;
   const err = new BusinessIntegrityError(
     `租户 ${tenantId} 已对 ${ctx.entity} 强制启用幂等保护，请提供 Idempotency-Key 请求头（8~128 位字母数字/._:-）`,
-    { status: 400, invariantCode: 'CON-01', detail: { tenantId, entity: ctx.entity, action: `${ctx.entity}.${ctx.action}` } },
+    { status: 400, invariantCode: 'CON-01', detail: { tenantId, entity: ctx.entity, action: `${ctx.action}${ctx.id ? `:${ctx.id}` : ''}` } },
   );
   await recordViolation({
     tenantId,
     invariantCode: 'CON-01',
     entity: ctx.entity,
-    action: `${ctx.entity}.${ctx.action}`,
+    action: `${ctx.action}${ctx.id ? `:${ctx.id}` : ''}`,
     actorId: ctx.admin?._id || null,
     requestId: ctx.req.headers.get('x-request-id') || randomUUID(),
     message: err.message,

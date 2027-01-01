@@ -76,11 +76,13 @@ export async function review(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
-  await execute(
+  const touched = await execute(
     `UPDATE "quotes" SET "status" = $2, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4, "updated" = now()
      WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
     [id, status, ctx.admin._id, body.note || null, tenant]
   );
+  // TEN-01 语义：跨租户/不存在的报价单一律按不存在处理（404）
+  if ((touched ?? 0) === 0) return fail('未找到该报价单', 404);
   const row = await queryOne(
     `SELECT * FROM "quotes" WHERE "_id" = $1 AND "tenant_id" = $2`,
     [id, tenant]

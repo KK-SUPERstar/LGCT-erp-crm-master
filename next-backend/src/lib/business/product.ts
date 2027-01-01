@@ -255,11 +255,13 @@ export async function review(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const status = body.status === 'rejected' ? 'rejected' : 'approved';
-  await execute(
+  const touched = await execute(
     `UPDATE "products" SET "auditStatus" = $2, "reviewedBy" = $3, "reviewedAt" = now(), "reviewNote" = $4, "updated" = now()
      WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,
     [id, status, ctx.admin._id, body.note || null, tenant]
   );
+  // TEN-01 语义：跨租户/不存在的商品一律按不存在处理（404），不再返回 200+result:null
+  if ((touched ?? 0) === 0) return fail('未找到该商品', 404);
   // 审核通过时把待审价格落到正式价格；无论通过或驳回都清空待审价
   if (status === 'approved') {
     await execute(
@@ -289,12 +291,14 @@ export async function submitPrice(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
-  await execute(
+  const touched = await execute(
     `UPDATE "products" SET
        "pendingCostPrice" = $2, "pendingRetailPrice" = $3, "auditStatus" = 'pending', "updated" = now()
      WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4`,
     [id, round2(body.costPrice), round2(body.retailPrice), tenant]
   );
+  // TEN-01 语义：跨租户/不存在的商品一律按不存在处理（404）
+  if ((touched ?? 0) === 0) return fail('未找到该商品', 404);
   const row = await queryOne(
     `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
     [id, tenant]
