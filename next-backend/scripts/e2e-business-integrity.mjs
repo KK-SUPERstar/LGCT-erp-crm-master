@@ -74,6 +74,10 @@ async function main() {
     ('pw_a','admin_a',$1,$2,'[]'::jsonb), ('pw_b','admin_b',$1,$2,'[]'::jsonb)`, [salt, hash]);
   await pool.query(`INSERT INTO "clients" ("_id","name","tenant_id","removed") VALUES
     ('client_bi','内核验收客户','tenant-bi-001',false)`);
+  await pool.query(`INSERT INTO "suppliers" ("_id","name","tenant_id","removed","code","createdBy","updated","created")
+    VALUES ('supplier_bi','内核验收供应商','tenant-bi-001',false,'GYS9001','admin_a',now(),now())`);
+  await pool.query(`INSERT INTO "warehouses" ("_id","removed","tenant_id","name","createdBy","updated","created")
+    VALUES ('wh_bi_w2','false','tenant-bi-001','内核二号仓','admin_a',now(),now())`);
   await pool.query(`INSERT INTO "products"
     ("_id","removed","tenant_id","name","barcode","stock","costPrice","retailPrice","auditStatus","createdBy","updated","created")
     VALUES ('prod_bi','false','tenant-bi-001','内核验收商品','BI-BARCODE-001',0,80,100,'approved','admin_a',now(),now())`);
@@ -243,6 +247,46 @@ async function main() {
   });
   check('已出库单据不能作废（作废/出库互斥）', delivered.rows[0].status !== 'cancelled' && cancelDelivered.status === 400, `saleStatus=${delivered.rows[0].status} http=${cancelDelivered.status}`);
 
+  // 10b. B1 回归：删除未出库销售单不再虚增库存（无流水不盲回补，INV-02 不再误伤）
+  const plainSale = await (await fetch(`${API}/api/sale/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ client: 'client_bi', items: [{ barcode: 'BI-BARCODE-001', quantity: 3, price: 110 }], note: '误单清理' }),
+  })).json();
+  const stockBeforeRemove = (await pool.query(`SELECT "stock" FROM "products" WHERE "_id"='prod_bi'`)).rows[0].stock;
+  const removeUndelivered = await fetch(`${API}/api/sale/delete/${plainSale.result._id}`, { method: 'DELETE', headers: auth });
+  const stockAfterRemove = (await pool.query(`SELECT "stock" FROM "products" WHERE "_id"='prod_bi'`)).rows[0].stock;
+  check('B1 回归：删除未出库销售单 200 且库存不变', removeUndelivered.status === 200 && String(stockAfterRemove) === String(stockBeforeRemove), `http=${removeUndelivered.status} stock ${stockBeforeRemove}→${stockAfterRemove}`);
+
+  // 10c. 已出库销售单删除：库存经流水回补 + 销售凭证反向冲销（FIN-02）
+  const removeDelivered = await fetch(`${API}/api/sale/delete/${sale1Id}`, { method: 'DELETE', headers: auth });
+  const stockAfterDelRemove = (await pool.query(`SELECT "stock" FROM "products" WHERE "_id"='prod_bi'`)).rows[0].stock;
+  const revVoucher = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM "fin_vouchers" WHERE "tenant_id"='tenant-bi-001' AND "source_type"='sale_reversal' AND "source_id"=$1 AND "status"='posted'`, [sale1Id]);
+  const expectedAfter = Number(stockBeforeRemove) + 5; // sale1 出库 5 件经流水回补（withKey 调整的 +1 保留）
+  check('已出库单据删除：库存回补 + 反向凭证过账', removeDelivered.status === 200 && Number(stockAfterDelRemove) === expectedAfter && revVoucher.rows[0].n === 1, `http=${removeDelivered.status} stock=${stockAfterDelRemove} expect=${expectedAfter} reversal=${revVoucher.rows[0].n}`);
+
+  // 10d. B2 回归：多仓口径统一——非默认仓采购收货计入全仓库存，接线操作不再被 INV-02 锁死
+  const w2Product = await (await fetch(`${API}/api/product/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ name: '多仓口径商品', barcode: 'BI-BARCODE-W2', stock: 0, costPrice: 50, retailPrice: 80 }),
+  })).json();
+  const w2Pid = w2Product?.result?._id;
+  const w2Purchase = await (await fetch(`${API}/api/purchase/create`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ supplier: 'supplier_bi', items: [{ product: w2Pid, quantity: 8, price: 60, costPrice: 50 }] }),
+  })).json();
+  const w2Audit = await fetch(`${API}/api/purchase/audit/${w2Purchase?.result?._id}`, { method: 'POST', headers: auth, body: JSON.stringify({ status: 'approved' }) });
+  const w2Receive = await fetch(`${API}/api/purchase/receive/${w2Purchase?.result?._id}?warehouse=wh_bi_w2`, { method: 'POST', headers: auth });
+  const w2Stock = (await pool.query(`SELECT "stock" FROM "products" WHERE "_id"=$1`, [w2Pid])).rows[0].stock;
+  const w2Ledger = (await pool.query(
+    `SELECT COALESCE(SUM(CASE WHEN "type"='in' THEN "quantity" ELSE -"quantity" END),0)::numeric AS l FROM "inventories" WHERE "product"=$1 AND "removed"=false`, [w2Pid])).rows[0].l;
+  check('B2 回归：非默认仓收货计入全仓库存（stock=流水=8）', w2Receive.status === 200 && Number(w2Stock) === 8 && Number(w2Ledger) === 8, `http=${w2Receive.status} stock=${w2Stock} ledger=${w2Ledger}`);
+  const w2Adjust = await fetch(`${API}/api/inventory/create`, {
+    method: 'POST', headers: { ...auth, 'idempotency-key': 'bi-kernel-w2-adjust' },
+    body: JSON.stringify({ product: w2Pid, type: 'in', quantity: 2, unitCost: 50 }),
+  });
+  check('B2 回归：多仓商品库存调整不再 409（INV-02 通过）', w2Adjust.status === 200, `status=${w2Adjust.status}`);
+
   // 11. FIN-03：关闭当前会计期间后禁止过账
   const now = new Date();
   const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -267,7 +311,15 @@ async function main() {
   const cross = await fetch(`${API}/api/sale/read?id=${sale1Id}`, { headers: { authorization: `Bearer ${tkB}` } });
   check('TEN-01 跨租户读取销售单 404', cross.status === 404, `status=${cross.status}`);
 
-  // 13. 迁移脏数据问题为空 + 对账运行留痕
+  // 13. 迁移脏数据问题为空 + 对账运行留痕 + 终态对账（FIN-03 关账后冲销凭证 → 对账如实报差异，且仅此一项）
+  const finalReconcile = await (await fetch(`${API}/api/server-admin/integrity`, {
+    method: 'POST', headers: adminAuth,
+    body: JSON.stringify({ action: 'reconcile', tenantId: 'tenant-bi-001' }),
+  })).json();
+  const finalFindings = finalReconcile?.result?.findings || [];
+  check('终态对账如实标注关账期冲销差异（仅 closed_period_posted 一项）',
+    finalReconcile?.result?.status === 'failed' && finalFindings.length === 1 && finalFindings[0].check === 'closed_period_posted',
+    `status=${finalReconcile?.result?.status} findings=${JSON.stringify(finalFindings.map((f) => f.check))}`);
   const issues = await pool.query(`SELECT COUNT(*)::int AS n FROM "bi_migration_issues"`);
   const runs = await pool.query(`SELECT COUNT(*)::int AS n FROM "bi_reconciliation_runs"`);
   check('迁移历史脏数据问题为空且对账运行留痕', issues.rows[0].n === 0 && runs.rows[0].n >= 1, `issues=${issues.rows[0].n} runs=${runs.rows[0].n}`);

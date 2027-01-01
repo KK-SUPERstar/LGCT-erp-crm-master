@@ -85,12 +85,15 @@ export async function review(ctx: Ctx): Promise<NextResponse> {
           [genId(), tenant, ctx.admin._id, ncr.product, ncr.quantity, id, ncr.date ? new Date(ncr.date) : new Date(),
             disposition === 'return' ? `NCR 退供应商出库：${ncr.number || id}` : `NCR 报废出库：${ncr.number || id}`]
         );
-        // 账面库存同步扣减（默认仓口径）
-        await tx.query(
-          `UPDATE "products" SET "stock" = GREATEST(0, COALESCE("stock",0) - $2), "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+        // 账面库存同步扣减（B-063：条件扣减，不足直接拒绝；GREATEST 钳制会造成余额与流水漂移）
+        const ncrUpd = await tx.query(
+          `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
           [ncr.product, ncr.quantity, tenant]
         );
+        if ((ncrUpd.rowCount ?? 0) === 0) {
+          throw Object.assign(new Error(`商品库存不足，无法执行 NCR ${disposition}（当前库存不足以扣减 ${ncr.quantity}）`), { status: 400 });
+        }
       }
 
       if (disposition === 'freeze') {

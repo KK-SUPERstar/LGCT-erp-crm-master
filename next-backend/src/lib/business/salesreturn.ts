@@ -35,19 +35,17 @@ export async function rollbackInTx(tx: any, returnId: string, tenant: string = D
   for (const f of flows.rows) {
     const qty = Number(f.quantity) || 0;
     if (qty <= 0) continue;
-    // 仓维度：仅默认仓曾变动 products.stock；非默认仓只冲销流水
-    if (String(f.warehouse || 'default') === 'default') {
-      const upd = await tx.query(
-        `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
-         WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
-        [f.product, qty, tenant]
+    // B-063 口径统一：products.stock 为全仓合计，非默认仓退货回补同样冲销（历史漂移由对账发现修复）
+    const upd = await tx.query(
+      `UPDATE "products" SET "stock" = COALESCE("stock",0) - $2, "updated" = now()
+       WHERE "_id" = $1 AND "tenant_id" = $3 AND COALESCE("stock",0) >= $2`,
+      [f.product, qty, tenant]
+    );
+    if ((upd.rowCount ?? 0) === 0) {
+      throw Object.assign(
+        new Error(`商品「${f.productName || f.product}」当前库存不足，已回补的 ${qty} 件可能已售出，无法回滚本次退货`),
+        { status: 400 }
       );
-      if ((upd.rowCount ?? 0) === 0) {
-        throw Object.assign(
-          new Error(`商品「${f.productName || f.product}」当前库存不足，已回补的 ${qty} 件可能已售出，无法回滚本次退货`),
-          { status: 400 }
-        );
-      }
     }
   }
   await tx.query(
@@ -192,16 +190,14 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       );
       const number = await allocateNumber('salesReturn', Number(last.rows[0]?.number) || 0);
 
-      // 回补库存（仓维度：缺省默认仓，保持旧行为）
+      // 回补库存（B-063 口径统一：products.stock 为全仓合计，各仓回补都计入，与出库/作废一致）
       const retWh = String(body.warehouse || 'default').trim() || 'default';
       for (const p of prepared) {
-        if (retWh === 'default') {
-          await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-             WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
-            [p.productId, p.quantity, tenant]
-          );
-        }
+        await tx.query(
+          `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $3`,
+          [p.productId, p.quantity, tenant]
+        );
       }
 
       const returnId = genId();

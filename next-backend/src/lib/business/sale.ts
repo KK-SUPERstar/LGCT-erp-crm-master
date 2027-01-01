@@ -17,7 +17,7 @@ import { checkSod } from '@/lib/security/sod';
 import { consumeBatchInTx } from './inventory';
 import { deriveReceivable } from './settlement';
 import { requestHash } from '@/lib/platform/idempotency';
-import { runBusinessTransaction, buildBusinessTxMeta } from '@/lib/business-integrity/transaction';
+import { runBusinessTransaction, buildBusinessTxMeta, extractIdempotencyKey } from '@/lib/business-integrity/transaction';
 import { assertDocumentTransition } from '@/lib/business-integrity/domain-invariants/document';
 import { postSaleVoucher, postReversalVoucher } from '@/lib/business-integrity/domain-invariants/finance';
 import type { Ctx } from '@/lib/http/crudHandler';
@@ -170,7 +170,7 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   // 平台幂等层（CON-01）：统一由业务事务内核接管（同租户同 Idempotency-Key 同参 → 重放原响应；
   // 同键异参 → 409；023 平台层存储，键缺省时直接放行，兼容存量无键客户端）。
-  const idemKey = String(ctx.req.headers.get('idempotency-key') || '').trim();
+  const idemKey = extractIdempotencyKey(ctx.req);
 
   try {
     return await runBusinessTransaction(buildBusinessTxMeta(ctx, {
@@ -332,18 +332,10 @@ export async function remove(ctx: Ctx): Promise<NextResponse> {
            WHERE "sourceType" IN ('sale','saleAudit') AND "sourceId" = $1 AND "tenant_id" = $2`,
           [id, tenant]
         );
-      } else {
-        // 无流水兜底：按单据当前明细回补
-        for (const it of row.items || []) {
-          if (!it.product) continue;
-          scope.trackProduct(it.product);
-          await tx.query(
-            `UPDATE "products" SET "stock" = COALESCE("stock",0) + $2, "updated" = now()
-             WHERE "_id" = $1 AND "tenant_id" = $3`,
-            [it.product, Number(it.quantity) || 0, tenant]
-          );
-        }
       }
+      // 无流水兜底回补已移除（B-063 round2 B1）：出库/审价调量都会写流水，
+      // 建单未出库的单据本就没有库存变动，盲回补会静默虚增库存并撞 INV-02；
+      // 流水缺失的异常场景由周期对账（INV-02 reconciliation）发现并留痕修复。
       // 已过账的销售凭证经反向凭证冲销（FIN-02：不得直接修改已过账凭证）
       const reversed = await postReversalVoucher(tx, { tenant_id: tenant, source_type: 'sale', source_id: id }, {
         createdBy: ctx.admin._id,

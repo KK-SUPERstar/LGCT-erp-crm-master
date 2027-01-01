@@ -324,7 +324,7 @@ export async function receive(ctx: Ctx): Promise<NextResponse> {
                  THEN (COALESCE("stock",0)*COALESCE("costPrice",0) + $2::numeric*$3::numeric) / (COALESCE("stock",0) + $2::numeric)
                ELSE $3::numeric
              END,
-             "stock" = CASE WHEN $4 = 'default' THEN COALESCE("stock",0) + $2::numeric ELSE COALESCE("stock",0) END,
+             "stock" = COALESCE("stock",0) + $2::numeric,
              "defaultWarehouse" = CASE WHEN $4 = 'default' THEN COALESCE("defaultWarehouse",'default') ELSE "defaultWarehouse" END,
              "updated" = now()
            WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $5`,

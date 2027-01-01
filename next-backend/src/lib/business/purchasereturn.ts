@@ -232,9 +232,9 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
                  THEN GREATEST(0, (COALESCE("stock",0)*COALESCE("costPrice",0) - $2*$3) / (COALESCE("stock",0) - $2))
                ELSE "costPrice"
              END,
-             "stock" = CASE WHEN $5 = 'default' THEN COALESCE("stock",0) - $2 ELSE COALESCE("stock",0) END,
+             "stock" = COALESCE("stock",0) - $2,
              "updated" = now()
-           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND ($5 <> 'default' OR COALESCE("stock",0) >= $2)`,
+           WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $4 AND COALESCE("stock",0) >= $2`,
           [p.productId, p.quantity, p.costPrice, tenant, prWh]
         );
         if ((r.rowCount ?? 0) === 0) throw Object.assign(new Error(`商品「${p.name}」库存不足，无法退货`), { status: 400 });

@@ -68,13 +68,13 @@ export async function runReconciliation(scope: ReconcileScope) {
 
     const badStates = await tx.query(
       `SELECT 'sales' AS "table", "_id", "status" FROM "sales"
-        WHERE "tenant_id" = $1 AND "removed" = false AND "status" NOT IN ('confirmed','delivered','completed','cancelled')
+        WHERE "tenant_id" = $1 AND "removed" = false AND "status" NOT IN ('draft','confirmed','delivered','completed','expired','cancelled')
        UNION ALL
        SELECT 'purchases', "_id", "status" FROM "purchases"
         WHERE "tenant_id" = $1 AND "removed" = false AND "status" NOT IN ('pending','approved','received','cancelled')
        UNION ALL
        SELECT 'invoices', "_id", "status" FROM "invoices"
-        WHERE "tenant_id" = $1 AND "removed" = false AND "status" NOT IN ('draft','pending','sent','paid','overdue','cancelled')`,
+        WHERE "tenant_id" = $1 AND "removed" = false AND "status" NOT IN ('draft','pending','sent','paid','overdue','cancelled','refunded')`,
       [tenantId],
     );
     if (badStates.rows.length) {
