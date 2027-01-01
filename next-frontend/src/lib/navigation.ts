@@ -68,6 +68,7 @@ export const NAV_ITEMS: NavItem[] = [
           { title: '供应商发票', href: '/supplier-invoice' },
           { title: '贷项凭证', href: '/credit-note' },
           { title: '财务搜索', href: '/finance/search' },
+          { title: '业务完整性', href: '/finance/integrity' },
         ],
       },
       {

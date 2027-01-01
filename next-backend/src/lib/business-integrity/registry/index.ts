@@ -147,7 +147,7 @@ export const INVARIANTS: InvariantDefinition[] = [
     version: '1.0.1',
     description: '统一幂等存储 idempotency_keys（023 平台层，PK tenant_id+key + request_hash 同键异参 409 + 24h 重放窗口 + 陈旧占位接管）；业务事务接受 Idempotency-Key / X-Idempotency-Key，同键同参只执行一次并重放已提交响应。租户 CON-01 策略 config.requiredIn 指定实体后，缺少幂等键的请求在事务入口被拒绝。',
     enforcementLayers: ['idempotency-table', 'transactional-response-cache', 'unique-key', 'tenant-policy.requiredIn'],
-    scopeModules: ['sale', 'inventory'],
+    scopeModules: ['sale', 'inventory', 'payment', 'invoice', 'purchasereturn', 'salesreturn', 'purchase'],
     status: 'partial',
     gapReason: '幂等统一走 023 平台层（不另建 bi_idempotency_keys 双表）；sale/inventory/payment/invoice/purchasereturn/salesreturn/purchase 已在内核事务级接入并支持租户 requiredIn 强制；轻量财务单据与前端自动注入幂等键在后续板块。',
   },

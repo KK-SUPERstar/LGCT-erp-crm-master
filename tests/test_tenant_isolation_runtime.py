@@ -360,8 +360,9 @@ def test_pricing_and_supplier_quotes_are_tenant_scoped(admin_client, tenant_admi
         f"/supplierprice/update/{own_quote['_id']}",
         json={"product": default_product["_id"]},
     )
-    # 供应商报价走专用业务接口，通用 update 被既有守卫拒绝（403）；跨租户引用必须被拒且不产生写入。
-    assert cross_reference_update.status_code in (400, 403), cross_reference_update.text
+    # 供应商报价走专用业务接口，通用 update 被既有守卫拒绝（403，GENERIC_UPDATE_DENIED）；
+    # 跨租户引用必须被拒且不产生写入。
+    assert cross_reference_update.status_code == 403, cross_reference_update.text
     assert _q1(
         pg, 'SELECT "product" FROM "supplierprices" WHERE "_id" = %s', (own_quote["_id"],)
     )[0] == own_product["_id"]
