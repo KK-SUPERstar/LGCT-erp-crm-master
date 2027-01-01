@@ -39,3 +39,6 @@ e2e/blob-report/
 # 秦丝逆向知识库（本地留存，不进仓库）
 re-qinsi-erp/
 re-qinsi-erp-*.zip
+
+# 构建时生成（tool/gen_build_info.dart），不入库
+native-desktop/lib/build_info.dart

@@ -71,6 +71,27 @@ class SessionStore {
     }
   }
 
+  /// 后端本机实例文件（backend-instance.json）：后端以本机模式
+  /// （LGCT_LOCAL_BINDING=1）启动时写入随机端口与实例令牌。客户端据此发现
+  /// 服务并在每个请求携带 X-ERP-Instance，替代写死的 127.0.0.1:8890，
+  /// 防止本机其他进程抢占固定端口冒充后端截获登录口令（P2-05）。
+  File get _instanceFile => File('${_dir.path}\\backend-instance.json');
+
+  Future<({String baseUrl, String token})?> loadBackendInstance() async {
+    try {
+      if (!_instanceFile.existsSync()) return null;
+      final json = jsonDecode(await _instanceFile.readAsString());
+      if (json is! Map) return null;
+      final port = json['port'];
+      final token = (json['token'] ?? '').toString().trim();
+      if (port is! int || port < 1 || port > 65535) return null;
+      if (token.isEmpty || token.length > 128) return null;
+      return (baseUrl: 'http://127.0.0.1:$port', token: token);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<({String baseUrl, AuthUser user})?> load() async {
     try {
       if (!_file.existsSync()) return null;

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
 import 'app_controller.dart';
+import 'build_info.dart';
 import 'format.dart';
 import 'image_cache_service.dart';
 import 'models.dart';
@@ -1465,6 +1466,11 @@ class _SystemSettingsViewState extends State<SystemSettingsView> {
                 valueColor: widget.controller.error == null
                     ? AppColors.success
                     : AppColors.danger,
+              ),
+              _KeyValueLine(
+                label: '构建版本',
+                value: kBuildLabel,
+                mono: true,
               ),
               _KeyValueLine(
                 label: '本机会话',

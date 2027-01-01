@@ -29,6 +29,19 @@ npm run build
 npm run start        # 默认监听 8890
 ```
 
+桌面端本机部署（客户端与后端同机、无 Web 前端）改用本机模式启动：
+
+```bash
+# Windows（cmd）
+set LGCT_LOCAL_BINDING=1&& npm run start
+```
+
+本机模式下后端只绑定 127.0.0.1、端口由系统随机分配，并把端口与实例令牌写入
+`%APPDATA%\LGCT ERP Native\backend-instance.json`；所有 `/api` 请求（除
+`/api/health`）必须携带该令牌（X-ERP-Instance），防止本机其他进程抢占固定端口
+冒充后端截获登录口令。桌面客户端会自动读取该文件发现服务，无需手工填写地址。
+Web 前端部署不设置该变量，行为与原先完全一致。
+
 ## 3. 配置前端
 
 ```bash
@@ -47,6 +60,7 @@ npm run start
 
 ```bash
 cd native-desktop
+dart run tool/gen_build_info.dart   # 生成构建信息（commit + 时间），设置页可见
 flutter build windows --release
 
 # 用 Inno Setup 生成安装包

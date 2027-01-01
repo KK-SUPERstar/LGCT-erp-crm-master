@@ -160,7 +160,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
     if (!target) return notFound('员工不存在');
     const salt = uniqueId();
     const passwordHash = bcrypt.hashSync(salt + String(body.password));
-    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "removed" = false WHERE "user" = $1`, [id, passwordHash, salt]);
+    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "removed" = false, "loggedSessions" = '[]'::jsonb WHERE "user" = $1`, [id, passwordHash, salt]);
     return ok(null, '密码已重置');
   }
 
@@ -185,7 +185,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
     if (!isMatch) return fail('当前密码错误', 403);
     const salt = uniqueId();
     const passwordHash = bcrypt.hashSync(salt + String(body.password));
-    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3 WHERE "user" = $1`, [admin._id, passwordHash, salt]);
+    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "loggedSessions" = '[]'::jsonb WHERE "user" = $1`, [admin._id, passwordHash, salt]);
     return ok(null, '密码已修改');
   }
 
@@ -203,7 +203,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
     if (target.role === 'owner') return fail('不能重置管理员账号的密码');
     const salt = uniqueId();
     const passwordHash = bcrypt.hashSync(salt + String(body.password));
-    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "removed" = false WHERE "user" = $1`, [id, passwordHash, salt]);
+    await execute(`UPDATE "adminpasswords" SET "password" = $2, "salt" = $3, "removed" = false, "loggedSessions" = '[]'::jsonb WHERE "user" = $1`, [id, passwordHash, salt]);
     return ok(null, '密码已更新');
   }
 

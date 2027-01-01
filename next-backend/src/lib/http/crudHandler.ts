@@ -114,7 +114,7 @@ export async function handleCreate(ctx: Ctx) {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, ctx.meta.writable);
   if (badField) {
-    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签、路径穿越或公式前缀）`, 400);
   }
   // 租户由服务端写入，忽略前端传入的 tenant_id，避免越权写入他人租户
   const data: Record<string, any> = {
@@ -163,7 +163,7 @@ export async function handleUpdate(ctx: Ctx) {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, ctx.meta.writable);
   if (badField) {
-    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签、路径穿越或公式前缀）`, 400);
   }
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const sets: string[] = [];

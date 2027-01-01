@@ -72,7 +72,11 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _openServerAdmin() {
-    return showServerAdminDialog(context, serverUrl: _server.text);
+    return showServerAdminDialog(
+      context,
+      serverUrl: _server.text,
+      instanceToken: widget.controller.api.instanceToken,
+    );
   }
 
   @override

@@ -10,7 +10,9 @@ enum AppPhase { booting, signedOut, signedIn }
 class AppController extends ChangeNotifier {
   AppController({ApiClient? api, SessionStore? store})
     : api = api ?? ApiClient(),
-      store = store ?? SessionStore();
+      store = store ?? SessionStore() {
+    this.api.resolveInstance = _resolveInstance;
+  }
 
   final ApiClient api;
   final SessionStore store;
@@ -71,16 +73,27 @@ class AppController extends ChangeNotifier {
   int get totalPages => flowPage.totalPages;
 
   Future<void> bootstrap() async {
-    final rememberedUrl = await store.loadBaseUrl();
-    if (rememberedUrl != null) api.baseUrl = rememberedUrl;
     final saved = await store.load();
+    final instance = await store.loadBackendInstance();
+    // 连接目标解析：本机实例文件（后端启动时写入，端口随机 + 实例令牌）优先，
+    // 避免写死的 127.0.0.1:8890 被本机其他进程抢占冒充（P2-05）。仅在会话
+    // 本身指向本机（或尚无会话）时切换，避免把远程部署的会话令牌发给本机实例。
+    if (instance != null && (saved == null || _isLoopbackUrl(saved.baseUrl))) {
+      api.baseUrl = instance.baseUrl;
+      api.instanceToken = instance.token;
+    } else if (saved != null) {
+      api.baseUrl = saved.baseUrl;
+      api.instanceToken = null;
+    } else {
+      final rememberedUrl = await store.loadBaseUrl();
+      if (rememberedUrl != null) api.baseUrl = rememberedUrl;
+      api.instanceToken = null;
+    }
     if (saved == null) {
       phase = AppPhase.signedOut;
       notifyListeners();
       return;
     }
-    api.baseUrl = saved.baseUrl;
-    await store.saveBaseUrl(saved.baseUrl);
     api.token = saved.user.token;
     user = saved.user;
     final identityOk = await _refreshIdentity();
@@ -88,6 +101,29 @@ class AppController extends ChangeNotifier {
     phase = AppPhase.signedIn;
     notifyListeners();
     await refresh(silent: true);
+  }
+
+  /// 登录目标解析：本机回环地址一律以 backend-instance.json 为准
+  /// （端口随机 + 实例令牌，P2-05）；非回环地址视为远程部署，直接使用输入值。
+  Future<void> _applyServerTarget(String serverUrl) async {
+    final instance = await store.loadBackendInstance();
+    if (instance != null && _isLoopbackUrl(serverUrl)) {
+      api.baseUrl = instance.baseUrl;
+      api.instanceToken = instance.token;
+      return;
+    }
+    api.baseUrl = serverUrl;
+    api.instanceToken = null;
+  }
+
+  Future<({String baseUrl, String token})?> _resolveInstance() =>
+      store.loadBackendInstance();
+
+  bool _isLoopbackUrl(String value) {
+    final raw = value.trim();
+    if (raw.isEmpty) return true;
+    final host = Uri.tryParse(raw)?.host ?? '';
+    return host == '127.0.0.1' || host == 'localhost' || host == '::1';
   }
 
   Future<bool> login({
@@ -100,7 +136,7 @@ class AppController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      api.baseUrl = serverUrl;
+      await _applyServerTarget(serverUrl);
       api.token = null;
       final logged = await api.login(
         email.trim(),

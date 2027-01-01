@@ -11,6 +11,22 @@ import 'sale_create_dialog.dart';
 import 'sale_detail_sheet.dart';
 import 'theme.dart';
 
+/// CSV 单元格中和：Excel/WPS 会把以 = + - @ 开头的单元格当公式执行
+/// （DDE 可拉起外部程序，CWE-1236）。导出统一经此转义：危险首字符前置
+/// 英文单引号，含逗号/引号/换行时整体加引号。
+String csvCell(String value) {
+  var v = value;
+  if (v.isNotEmpty && const ['=', '+', '-', '@', '\t', '\r'].contains(v[0])) {
+    v = "'$v";
+  }
+  final needsQuote =
+      v.contains(',') ||
+      v.contains('"') ||
+      v.contains('\n') ||
+      v.contains('\r');
+  return needsQuote ? '"${v.replaceAll('"', '""')}"' : v;
+}
+
 enum _SaleStage { pending, approved, outbound, done, cancelled, rejected }
 
 extension _SaleStageInfo on _SaleStage {
@@ -316,13 +332,14 @@ class _SalesViewState extends State<SalesView> {
       '\uFEFF单号,客户,下单日期,明细行,金额,已收,退货抵扣,未结,状态\r\n',
     );
     for (final sale in source) {
-      buffer.writeln(
-        '${_csv(sale.displayNumber)},${_csv(sale.clientName.isEmpty ? '散客' : sale.clientName)},'
-        '${_csv(formatDay(sale.date))},${sale.items.length},'
-        '${sale.totalAmount.toStringAsFixed(2)},${sale.paidAmount.toStringAsFixed(2)},'
-        '${sale.returnDeducted.toStringAsFixed(2)},${sale.openAmount.toStringAsFixed(2)},'
-        '${_csv(_stageOf(sale).label)}',
-      );
+      final row =
+          '${csvCell(sale.displayNumber)},${csvCell(sale.clientName.isEmpty ? '散客' : sale.clientName)},'
+          '${csvCell(formatDay(sale.date))},${sale.items.length},'
+          '${sale.totalAmount.toStringAsFixed(2)},${sale.paidAmount.toStringAsFixed(2)},'
+          '${sale.returnDeducted.toStringAsFixed(2)},${sale.openAmount.toStringAsFixed(2)},'
+          '${csvCell(_stageOf(sale).label)}';
+      // 统一 CRLF 行尾：表头与数据行统一使用 CRLF，部分表格软件会混排
+      buffer.write('$row\r\n');
     }
     final dir = Directory(
       '${Platform.environment['USERPROFILE'] ?? '.'}\\Downloads',
@@ -340,11 +357,6 @@ class _SalesViewState extends State<SalesView> {
     if (!mounted) return;
     _snack('已导出 ${source.length} 笔到 ${file.path}');
   }
-
-  String _csv(String value) =>
-      value.contains(',') || value.contains('"')
-      ? '"${value.replaceAll('"', '""')}"'
-      : value;
 
   void _snack(String message, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(

@@ -18,7 +18,7 @@ const TEXT_GUARD_FIELDS = ['name', 'barcode', 'category', 'unit', 'description']
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, TEXT_GUARD_FIELDS);
-  if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+  if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签、路径穿越或公式前缀）`, 400);
   const name = String(body.name || '').trim();
   if (!name) return fail('请输入商品名称', 400);
   const barcode = String(body.barcode || '').trim();
@@ -61,7 +61,7 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
   const id = ctx.id!;
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, TEXT_GUARD_FIELDS);
-  if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+  if (badField) return fail(`字段 ${badField} 包含不允许的内容（HTML 标签、路径穿越或公式前缀）`, 400);
   const current = await queryOne<any>(`SELECT * FROM "products" WHERE "_id" = $1 AND "removed" = false LIMIT 1`, [id]);
   if (!current) return fail('未找到该商品', 404);
 

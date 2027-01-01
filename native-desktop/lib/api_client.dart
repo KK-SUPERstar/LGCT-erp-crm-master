@@ -53,12 +53,22 @@ class PresignedStorageUrl {
   }
 }
 
+/// 本机实例发现回调：返回 backend-instance.json 解析出的服务地址与实例令牌；
+/// 由 AppController 注入，连接失败或令牌被拒时重读一次以适配后端重启。
+typedef InstanceResolver = Future<({String baseUrl, String token})?> Function();
+
 class ApiClient {
-  ApiClient({String baseUrl = 'http://127.0.0.1:8890'})
+  ApiClient({String baseUrl = '', this.instanceToken, this.resolveInstance})
     : _baseUrl = normalizeBaseUrl(baseUrl);
 
   String _baseUrl;
   String? token;
+
+  /// 本机部署（LGCT_LOCAL_BINDING=1）下后端要求的实例令牌；远程部署为 null。
+  String? instanceToken;
+
+  InstanceResolver? resolveInstance;
+
   final http.Client _client = http.Client();
 
   /// 商品缩略图缓存命名空间使用的固定存储桶；实际签名响应仍以后端 bucket 为准。
@@ -72,7 +82,9 @@ class ApiClient {
 
   static String normalizeBaseUrl(String raw) {
     var value = raw.trim();
-    if (value.isEmpty) value = 'http://127.0.0.1:8890';
+    // 不再兜底写死的 127.0.0.1:8890：本机服务端口由后端启动时随机分配并
+    // 写入 backend-instance.json，由 AppController 解析后注入（P2-05）。
+    if (value.isEmpty) return '';
     if (!value.startsWith('http://') && !value.startsWith('https://')) {
       value = 'http://$value';
     }
@@ -90,6 +102,8 @@ class ApiClient {
   Map<String, String> get _headers => {
     'Accept': 'application/json',
     'Content-Type': 'application/json',
+    if (instanceToken != null && instanceToken!.isNotEmpty)
+      'X-ERP-Instance': instanceToken!,
     if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
   };
 
@@ -100,7 +114,11 @@ class ApiClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 20),
+    bool allowRebind = true,
   }) async {
+    if (_baseUrl.isEmpty && !(allowRebind && await _rebindInstance())) {
+      throw ApiException('未发现本机 ERP 服务，请确认后端已启动，或在登录页填写服务器地址');
+    }
     late http.Response response;
     try {
       final uri = _uri(path, query);
@@ -112,6 +130,18 @@ class ApiClient {
     } on TimeoutException {
       throw ApiException('请求超时，请检查 ERP 服务是否运行');
     } catch (error) {
+      // 连接失败：后端可能已重启并换到新的随机端口，重读本机实例文件后重试一次
+      if (allowRebind && await _rebindInstance()) {
+        return _request(
+          method,
+          path,
+          body: body,
+          query: query,
+          headers: headers,
+          timeout: timeout,
+          allowRebind: false,
+        );
+      }
       throw ApiException('无法连接 ERP 服务：$error');
     }
 
@@ -126,6 +156,22 @@ class ApiClient {
       );
     }
 
+    // 实例令牌被拒（后端重启换令牌）：重新发现后重试一次，期间不重发登录口令
+    if (response.statusCode == 403 &&
+        json['code'] == 'instance_mismatch' &&
+        allowRebind &&
+        await _rebindInstance()) {
+      return _request(
+        method,
+        path,
+        body: body,
+        query: query,
+        headers: headers,
+        timeout: timeout,
+        allowRebind: false,
+      );
+    }
+
     if (response.statusCode == 401) {
       throw ApiException('登录已过期，请重新登录', 401);
     }
@@ -137,6 +183,23 @@ class ApiClient {
       );
     }
     return json;
+  }
+
+  /// 重读本机实例文件；端口或令牌有变化时返回 true，调用方据此整体重试一次。
+  Future<bool> _rebindInstance() async {
+    final resolver = resolveInstance;
+    if (resolver == null) return false;
+    try {
+      final instance = await resolver();
+      if (instance == null) return false;
+      final nextBase = normalizeBaseUrl(instance.baseUrl);
+      if (nextBase == _baseUrl && instance.token == instanceToken) return false;
+      _baseUrl = nextBase;
+      instanceToken = instance.token;
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 通用 GET：财务审核、定价、报表等轻量页面直接消费后端 JSON，避免为每个
