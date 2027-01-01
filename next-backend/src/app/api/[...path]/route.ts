@@ -177,7 +177,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
     console.error(`[api] GET /${entity}/${action}`, err);
     // 4xx 业务异常保留可读文案；5xx 一律脱敏，避免把表名/连接串片段回给前端
     const status = Number(err?.status) || 500;
-    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
+    if (status < 500) return fail(err?.message || '请求失败', status);
+    // 503 是 pool.mapDbError 映射的固定文案（P2-02），内容安全可透传；其余 5xx 一律脱敏
+    if (status === 503) return fail('数据库暂不可用，请稍后重试', 503);
+    return serverError();
   }
 }
 
@@ -207,7 +210,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   } catch (err: any) {
     console.error(`[api] POST /${entity}/${action}`, err);
     const status = Number(err?.status) || 500;
-    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
+    if (status < 500) return fail(err?.message || '请求失败', status);
+    // 503 是 pool.mapDbError 映射的固定文案（P2-02），内容安全可透传；其余 5xx 一律脱敏
+    if (status === 503) return fail('数据库暂不可用，请稍后重试', 503);
+    return serverError();
   }
 }
 
@@ -237,7 +243,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
   } catch (err: any) {
     console.error(`[api] PATCH /${entity}/${action}`, err);
     const status = Number(err?.status) || 500;
-    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
+    if (status < 500) return fail(err?.message || '请求失败', status);
+    // 503 是 pool.mapDbError 映射的固定文案（P2-02），内容安全可透传；其余 5xx 一律脱敏
+    if (status === 503) return fail('数据库暂不可用，请稍后重试', 503);
+    return serverError();
   }
 }
 
@@ -265,6 +274,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ p
   } catch (err: any) {
     console.error(`[api] DELETE /${entity}/${action}`, err);
     const status = Number(err?.status) || 500;
-    return status < 500 ? fail(err?.message || '请求失败', status) : serverError();
+    if (status < 500) return fail(err?.message || '请求失败', status);
+    // 503 是 pool.mapDbError 映射的固定文案（P2-02），内容安全可透传；其余 5xx 一律脱敏
+    if (status === 503) return fail('数据库暂不可用，请稍后重试', 503);
+    return serverError();
   }
 }
