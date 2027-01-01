@@ -99,6 +99,7 @@ const MAP: Record<string, Record<string, Handler>> = {
     review: product.review,
     submitPrice: product.submitPrice,
     stockAlert: product.stockAlert,
+    delete: product.remove,
     bulkCreate: product.bulkCreate,
     replenish: product.replenish,
     'replenish-net': product.replenishNet,

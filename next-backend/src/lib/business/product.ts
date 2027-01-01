@@ -4,7 +4,7 @@
  * 多租户：商品与供应商引用查询均限定在当前租户。
  */
 import { NextResponse } from 'next/server';
-import { query, queryOne, execute } from '@/lib/db/pool';
+import { query, queryOne, execute, withTransaction } from '@/lib/db/pool';
 import { resolveTenant } from '@/lib/db/tenant';
 import { genId, round2, round4 } from '@/lib/db/num';
 import { ok, fail } from '@/lib/http/response';
@@ -19,6 +19,84 @@ const BASE_FIELDS = ['name', 'barcode', 'category', 'unit', 'supplier', 'minStoc
 
 /** 文本字段输入安全基线：拒绝 HTML 标签与路径穿越字符 */
 const TEXT_GUARD_FIELDS = ['name', 'barcode', 'category', 'unit', 'description'];
+
+/** 商品删除守卫的单据引用面（items JSONB 内引用 product 的表） */
+const ITEM_REF_TABLES: { table: string; label: string }[] = [
+  { table: 'purchases', label: '采购单' },
+  { table: 'sales', label: '销售单' },
+  { table: 'quotes', label: '报价单' },
+  { table: 'purchasereturns', label: '采购退货单' },
+  { table: 'salesreturns', label: '销售退货单' },
+  { table: 'invoices', label: '发票' },
+];
+
+/** 商品删除守卫的列引用面（product 列直接引用的表） */
+const COLUMN_REF_TABLES: { table: string; label: string }[] = [
+  { table: 'inventories', label: '库存流水' },
+  { table: 'supplierprices', label: '供应商报价' },
+  { table: 'pricechanges', label: '调价记录' },
+];
+
+const ITEM_PRODUCT_ID_SQL = `CASE WHEN jsonb_typeof(it->'product') = 'object'
+  THEN TRIM(it->'product'->>'_id') ELSE TRIM(it->>'product') END`;
+
+/**
+ * 商品删除守卫（引用锁定协议删除侧，L-1）：先 FOR UPDATE 锁商品行，
+ * 再在同一事务内检查库存与单据/流水引用后软删。与采购创建等写入的 FOR SHARE 商品锁互斥，
+ * 防止「检查时无引用、删除后并发单据挂到已删商品」。
+ */
+export async function remove(ctx: Ctx): Promise<NextResponse> {
+  const id = ctx.id!;
+  const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
+  return withTransaction(async (tx) => {
+    const rowRes = await tx.query(
+      `SELECT "_id", "stock", "name" FROM "products"
+        WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR UPDATE`,
+      [id, tenant]
+    );
+    const row = rowRes.rows[0];
+    if (!row) return fail('未找到该商品', 404);
+    if (Math.abs(Number(row.stock || 0)) > 0.0001) {
+      return fail(`商品「${row.name || id}」当前库存为 ${row.stock}，不能删除；请先盘点或调出清零`, 400);
+    }
+
+    const hits: string[] = [];
+    for (const r of ITEM_REF_TABLES) {
+      const q = await tx.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM "${r.table}" t
+            WHERE t."removed" = false AND t."tenant_id" = $2
+              AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(COALESCE(t."items", '[]'::jsonb)) it
+                 WHERE ${ITEM_PRODUCT_ID_SQL} = TRIM($1)
+              )
+         ) AS "hit"`,
+        [id, tenant]
+      );
+      if (q.rows[0]?.hit) hits.push(r.label);
+    }
+    for (const r of COLUMN_REF_TABLES) {
+      const q = await tx.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM "${r.table}"
+            WHERE "product" = $1 AND "removed" = false AND "tenant_id" = $2
+         ) AS "hit"`,
+        [id, tenant]
+      );
+      if (q.rows[0]?.hit) hits.push(r.label);
+    }
+    if (hits.length) {
+      return fail(`该商品已被${hits.join('、')}引用，不能删除；如确需停用，请先处理关联单据/流水`, 400);
+    }
+
+    await tx.query(
+      `UPDATE "products" SET "removed" = true, "updated" = now()
+        WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2`,
+      [id, tenant]
+    );
+    return ok(null, '商品已删除');
+  });
+}
 
 export async function create(ctx: Ctx): Promise<NextResponse> {
   const body = await json(ctx.req);
@@ -43,7 +121,16 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
 
   const id = genId();
   const image = String(body.image || '').trim() || null;
-  await execute(
+  // 引用锁定协议（L-1）：建档引用供应商前加 FOR SHARE，与 supplier.remove 的 FOR UPDATE 互斥
+  return withTransaction(async (tx) => {
+    if (body.supplier) {
+      const supplier = await tx.query(
+        `SELECT "_id" FROM "suppliers" WHERE "_id" = $1 AND "removed" = false AND "tenant_id" = $2 LIMIT 1 FOR SHARE`,
+        [body.supplier, tenant]
+      );
+      if (!supplier.rows.length) return fail('供应商不存在或不属于当前租户', 400);
+    }
+    await tx.query(
     `INSERT INTO "products"
        ("_id","removed","tenant_id","name","barcode","category","unit","supplier","minStock","maxStock","moq","packSize","leadTimeDays","safetyStock","description","image",
         "costPrice","retailPrice","stock","createdBy","updated","created")
@@ -68,12 +155,13 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       retailPrice,
       ctx.admin._id,
     ]
-  );
-  const row = await queryOne(
-    `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
-    [id, tenant]
-  );
-  return ok(row, '商品创建成功');
+    );
+    const row = await tx.query(
+      `SELECT * FROM "products" WHERE "_id" = $1 AND "tenant_id" = $2`,
+      [id, tenant]
+    );
+    return ok(row.rows[0], '商品创建成功');
+  });
 }
 
 /**
