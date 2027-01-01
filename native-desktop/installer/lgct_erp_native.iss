@@ -1,5 +1,5 @@
 #define MyAppName "LGCT ERP Native"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "LGCT ERP"
 #define MyAppExeName "lgct_erp_native.exe"
 #define MyAppId "{{B57E5CF2-6E55-4B7B-9B7A-2C71546742D1}"

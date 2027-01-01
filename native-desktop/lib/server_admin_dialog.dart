@@ -12,25 +12,37 @@ import 'theme.dart';
 Future<void> showServerAdminDialog(
   BuildContext context, {
   required String serverUrl,
+  String? instanceToken,
 }) {
   return showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => ServerAdminDialog(serverUrl: serverUrl),
+    builder: (_) =>
+        ServerAdminDialog(serverUrl: serverUrl, instanceToken: instanceToken),
   );
 }
 
 class ServerAdminDialog extends StatefulWidget {
-  const ServerAdminDialog({super.key, required this.serverUrl});
+  const ServerAdminDialog({
+    super.key,
+    required this.serverUrl,
+    this.instanceToken,
+  });
 
   final String serverUrl;
+
+  /// 目标为本机实例时携带的实例令牌；远程部署为 null。
+  final String? instanceToken;
 
   @override
   State<ServerAdminDialog> createState() => _ServerAdminDialogState();
 }
 
 class _ServerAdminDialogState extends State<ServerAdminDialog> {
-  late final ApiClient _api = ApiClient(baseUrl: widget.serverUrl);
+  late final ApiClient _api = ApiClient(
+    baseUrl: widget.serverUrl,
+    instanceToken: widget.instanceToken,
+  );
   late final TextEditingController _username = TextEditingController(
     text: 'admin@admin.com',
   );

@@ -77,10 +77,18 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     const quantity = round4(Number(it.quantity));
     const price = Number(it.price);
     if (!quantity || quantity <= 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '数量无效' }); continue; }
-    if (Number.isNaN(price) || price < 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '单价无效' }); continue; }
+    if (Number.isNaN(price) || price <= 0) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '单价无效（必须大于 0）' }); continue; }
 
     const product = await resolveProduct(it, tenant);
     if (!product) { failures.push({ row: i + 1, barcode: it.barcode || '', reason: '未找到产品' }); continue; }
+
+    // 成本底线（安全测试 E-02/P2-07）：成交价低于成本价直接拒绝，防止员工随意让价
+    // 造成毛利为负的单据（如需让价先走调价审批）。等于成本价允许。
+    const productCost = Number(product.costPrice) || 0;
+    if (price < productCost) {
+      failures.push({ row: i + 1, barcode: it.barcode || '', reason: `成交价低于成本价 ${productCost}` });
+      continue;
+    }
 
     prepared.push({
       productId: product._id,

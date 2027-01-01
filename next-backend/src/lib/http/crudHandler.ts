@@ -11,6 +11,7 @@ import { ok, notFound, fail } from '@/lib/http/response';
 import { pageParams, json, qs } from '@/lib/http/req';
 import { resolveTenant } from '@/lib/db/tenant';
 import { findUnsafeField } from '@/lib/http/inputGuard';
+import { findOverlongField } from '@/lib/http/column-limits';
 
 export interface Ctx {
   req: NextRequest;
@@ -114,7 +115,7 @@ export async function handleCreate(ctx: Ctx) {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, ctx.meta.writable);
   if (badField) {
-    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签、路径穿越或公式前缀）`, 400);
   }
   // 实体必填字段校验（仓库名称等）
   if (ctx.entity === 'warehouse' && !String(body.name || '').trim()) {
@@ -135,6 +136,17 @@ export async function handleCreate(ctx: Ctx) {
   if (!data.date && body.date === undefined && ctx.meta.table !== 'products' && ctx.meta.table !== 'clients' && ctx.meta.table !== 'suppliers' && ctx.meta.table !== 'warehouses' && ctx.meta.table !== 'paymentmodes' && ctx.meta.table !== 'taxes') {
     data.date = new Date();
   }
+
+  // 必填校验：缺失必填字段直接 400，不再落库后因空值产生无意义的半成品记录
+  for (const k of ctx.meta.required || []) {
+    const v = data[k];
+    if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) {
+      return fail(`字段 ${k} 为必填项`, 400);
+    }
+  }
+  // 列宽前置校验：超长字符串返回 400 而不是 PostgreSQL 22001 → 500
+  const overlong = await findOverlongField(ctx.meta, data);
+  if (overlong) return fail(`字段 ${overlong} 超过数据库列宽上限，请缩短后重试`, 400);
 
   // 自动编号：由数据库序列生成，避免并发创建时重号
   if (ctx.meta.autoCode) {
@@ -167,7 +179,7 @@ export async function handleUpdate(ctx: Ctx) {
   const body = await json(ctx.req);
   const badField = findUnsafeField(body, ctx.meta.writable);
   if (badField) {
-    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签或路径穿越字符）`, 400);
+    return fail(`字段 ${badField} 包含不允许的内容（HTML 标签、路径穿越或公式前缀）`, 400);
   }
   const tenant = resolveTenant(ctx.admin?.tenantId, ctx.req);
   const sets: string[] = [];
@@ -179,6 +191,13 @@ export async function handleUpdate(ctx: Ctx) {
     }
   }
   if (sets.length) {
+    // 列宽前置校验：超长字符串返回 400 而不是 PostgreSQL 22001 → 500
+    const provided: Record<string, any> = {};
+    for (const k of ctx.meta.writable) {
+      if (body[k] !== undefined) provided[k] = body[k];
+    }
+    const overlong = await findOverlongField(ctx.meta, provided);
+    if (overlong) return fail(`字段 ${overlong} 超过数据库列宽上限，请缩短后重试`, 400);
     values.push(new Date());
     sets.push(`"updated" = $${values.length}`);
     values.push(tenant);
