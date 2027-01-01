@@ -114,6 +114,23 @@ app.prepare().then(() => {
       );
       return;
     }
+    // 请求体上限（安全测试 V-05）：1MB，防超大 JSON 拖垮解析/内存
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (
+      (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') &&
+      contentLength > 1024 * 1024
+    ) {
+      res.statusCode = 413;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(
+        JSON.stringify({
+          success: false,
+          code: 'payload_too_large',
+          message: '请求体超过 1MB 上限',
+        })
+      );
+      return;
+    }
     const ip = resolveClientIp(req);
     // 覆盖而非追加：客户端自带的转发头一律丢弃，handler 只看到可信来源
     req.headers['x-real-ip'] = ip;

@@ -15,12 +15,16 @@
 const HTML_TAG_RE = /<\s*\/?\s*[a-zA-Z][^<>]{0,300}>/;
 const TRAVERSAL_RE = /(^|[\\/])\.\.([\\/]|$)/;
 const FORMULA_PREFIX_RE = /^[=\t\r]/;
+// 控制字符（除 \t \n \r 外）：NUL 可被旧 C/SQL 层截断，其余不可打印字符
+// 在落库后经 CSV/报表/打印机输出时行为不可预测（PG 22021 类错误的上游）
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 export function unsafeInputReason(value: any): string | null {
   if (typeof value !== 'string') return null;
   if (HTML_TAG_RE.test(value)) return 'HTML 标签';
   if (TRAVERSAL_RE.test(value)) return '路径穿越字符';
   if (FORMULA_PREFIX_RE.test(value)) return '公式注入前缀';
+  if (CONTROL_CHARS_RE.test(value)) return '控制字符';
   return null;
 }
 

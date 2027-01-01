@@ -439,9 +439,35 @@ export async function poolStatus(): Promise<{
   };
 }
 
+/**
+ * 把底层 PG/连接错误映射为带 HTTP status 的业务错误（安全测试 P2-02/P2-04）：
+ *   - 连接类故障 → 503「数据库暂不可用」（原样泄漏错误细节给前端）
+ *   - 22001/22021 超长 → 400（入口列宽校验漏网时的兜底）
+ * 其余错误原样 rethrow（4xx 业务异常的 status 保留）。原始错误挂在 cause 上，
+ * 服务端日志仍能看到根因，前端只拿到脱敏文案。
+ */
+function mapDbError(err: any): never {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  if (
+    ['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNRESET', '57P01', '57P02', '57P03', '08006', '08001', '08003'].includes(code) ||
+    /terminating connection|connection terminated|database system is starting/i.test(msg)
+  ) {
+    throw Object.assign(new Error('数据库暂不可用，请稍后重试'), { status: 503, cause: err });
+  }
+  if (code === '22001' || code === '22021') {
+    throw Object.assign(new Error('字段内容超长或含非法字符，请检查输入'), { status: 400, cause: err });
+  }
+  throw err;
+}
+
 export async function query<T = any>(sql: string, params: any[] = []): Promise<T[]> {
-  const res = await getPool().query(sql, params);
-  return res.rows as T[];
+  try {
+    const res = await getPool().query(sql, params);
+    return res.rows as T[];
+  } catch (err) {
+    mapDbError(err);
+  }
 }
 
 export async function queryOne<T = any>(sql: string, params: any[] = []): Promise<T | null> {
@@ -450,12 +476,21 @@ export async function queryOne<T = any>(sql: string, params: any[] = []): Promis
 }
 
 export async function execute(sql: string, params: any[] = []): Promise<number> {
-  const res = await getPool().query(sql, params);
-  return res.rowCount ?? 0;
+  try {
+    const res = await getPool().query(sql, params);
+    return res.rowCount ?? 0;
+  } catch (err) {
+    mapDbError(err);
+  }
 }
 
 export async function withTransaction<T>(fn: (tx: PoolClient) => Promise<T>): Promise<T> {
-  const client = await getPool().connect();
+  let client: PoolClient;
+  try {
+    client = await getPool().connect();
+  } catch (err) {
+    mapDbError(err);
+  }
   try {
     await client.query('BEGIN');
     const out = await fn(client);
@@ -463,7 +498,7 @@ export async function withTransaction<T>(fn: (tx: PoolClient) => Promise<T>): Pr
     return out;
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch {}
-    throw err;
+    mapDbError(err);
   } finally {
     client.release();
   }

@@ -153,16 +153,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   const { path } = await params;
   const [entity, action = 'list', id] = path;
 
-  const admin = await authenticate(req);
-  if (!admin) return unauthorized();
-
   const meta = ENTITIES[entity];
   const hasCustom = Boolean(customHandlers(entity, action));
   if (!meta && !hasCustom) return notFound(`未知实体 ${entity}`);
 
-  const ctx: Ctx = { req, admin, entity, action, id, meta };
-
   try {
+    // 认证移入 try：DB 故障时 authenticate 抛出经错误映射统一返回 503（P2-02）
+    const admin = await authenticate(req);
+    if (!admin) return unauthorized();
+    const ctx: Ctx = { req, admin, entity, action, id, meta };
     // 读操作：实体有模块归属时校验模块权限，防止手输 URL / 直接调接口越权读取
     const readGuard = requireEntityRead(admin, entity, action);
     if (readGuard) return readGuard;
@@ -189,16 +188,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   const csrf = csrfGuard(req);
   if (csrf) return csrf;
 
-  const admin = await authenticate(req);
-  if (!admin) return unauthorized();
-
   const meta = ENTITIES[entity];
   const hasCustom = Boolean(customHandlers(entity, action));
   if (!meta && !hasCustom) return notFound(`未知实体 ${entity}`);
 
-  const ctx: Ctx = { req, admin, entity, action, id, meta };
-
   try {
+    // 认证移入 try：DB 故障时 authenticate 抛出经错误映射统一返回 503（P2-02）
+    const admin = await authenticate(req);
+    if (!admin) return unauthorized();
+    const ctx: Ctx = { req, admin, entity, action, id, meta };
     const guard = requireBusinessWrite(admin, entity, action);
     if (guard) return guard;
     const dependencyGuard = requireCreateDependency(admin, entity, action);
@@ -222,16 +220,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ pa
   const csrf = csrfGuard(req);
   if (csrf) return csrf;
 
-  const admin = await authenticate(req);
-  if (!admin) return unauthorized();
-
   const meta = ENTITIES[entity];
   const hasCustom = Boolean(customHandlers(entity, action));
   if (!meta && !hasCustom) return notFound(`未知实体 ${entity}`);
 
-  const ctx: Ctx = { req, admin, entity, action, id, subPath, meta };
-
   try {
+    // 认证移入 try：DB 故障时 authenticate 抛出经错误映射统一返回 503（P2-02）
+    const admin = await authenticate(req);
+    if (!admin) return unauthorized();
+    const ctx: Ctx = { req, admin, entity, action, id, subPath, meta };
     const guard = requireBusinessWrite(admin, entity, action);
     if (guard) return guard;
     const actionGuard = requireAction(admin, entity, action);
@@ -251,16 +248,15 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ p
   const csrf = csrfGuard(req);
   if (csrf) return csrf;
 
-  const admin = await authenticate(req);
-  if (!admin) return unauthorized();
-
   const meta = ENTITIES[entity];
   const hasCustom = Boolean(customHandlers(entity, action));
   if (!meta && !hasCustom) return notFound(`未知实体 ${entity}`);
 
-  const ctx: Ctx = { req, admin, entity, action, id, meta };
-
   try {
+    // 认证移入 try：DB 故障时 authenticate 抛出经错误映射统一返回 503（P2-02）
+    const admin = await authenticate(req);
+    if (!admin) return unauthorized();
+    const ctx: Ctx = { req, admin, entity, action, id, meta };
     const guard = requireBusinessWrite(admin, entity, action);
     if (guard) return guard;
     const actionGuard = requireAction(admin, entity, action);

@@ -21,6 +21,8 @@ export interface EntityMeta {
   refs?: Record<string, { table: string; label: string; as?: string }>;
   /** 创建时自动生成编号：column 为目标列，prefix/width 决定格式（如 GYS0001） */
   autoCode?: { column: string; prefix: string; width: number };
+  /** 创建必填字段（trim 后非空），缺失返回 400（安全测试 P2-09） */
+  required?: string[];
 }
 
 export const ENTITIES: Record<string, EntityMeta> = {
@@ -30,6 +32,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
     sortable: ['name', 'created', 'updated'],
     searchable: ['name', 'phone', 'email'],
     module: 'customer',
+    required: ['name'],
   },
   supplier: {
     table: 'suppliers',
@@ -39,6 +42,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
     sortable: ['code', 'name', 'created', 'updated'],
     searchable: ['code', 'name', 'phone', 'email'],
     module: 'purchase',
+    required: ['name'],
   },
   supplierprice: {
     table: 'supplierprices',
@@ -57,6 +61,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
     sortable: ['name', 'created'],
     searchable: ['name'],
     module: 'finance',
+    required: ['name'],
   },
   taxes: {
     table: 'taxes',
@@ -64,6 +69,7 @@ export const ENTITIES: Record<string, EntityMeta> = {
     sortable: ['taxName', 'created'],
     searchable: ['taxName'],
     module: 'finance',
+    required: ['taxName'],
   },
   pricechange: {
     table: 'pricechanges',

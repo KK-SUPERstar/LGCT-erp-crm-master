@@ -26,6 +26,11 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
     const dup = await queryOne(`SELECT "_id" FROM "products" WHERE "barcode" = $1 AND "removed" = false LIMIT 1`, [barcode]);
     if (dup) return fail(`条码 ${barcode} 已被其他商品占用`, 400);
   }
+  // 价格基线校验（安全测试 E-08/P2-08）：负价格不允许建档，零售价不得低于成本价
+  const costPrice = round2(body.costPrice) || 0;
+  const retailPrice = round2(body.retailPrice) || 0;
+  if (costPrice < 0 || retailPrice < 0) return fail('成本价与零售价不能为负数', 400);
+  if (retailPrice < costPrice) return fail('零售价不能低于成本价', 400);
 
   const id = genId();
   const image = String(body.image || '').trim() || null;
@@ -44,8 +49,8 @@ export async function create(ctx: Ctx): Promise<NextResponse> {
       round2(body.minStock) || 0,
       body.description || null,
       image,
-      round2(body.costPrice) || 0,
-      round2(body.retailPrice) || 0,
+      costPrice,
+      retailPrice,
       ctx.admin._id,
     ]
   );
@@ -101,7 +106,10 @@ export async function update(ctx: Ctx): Promise<NextResponse> {
     Math.abs(nextCost - Number(current.costPrice || 0)) > 0.005 ||
     Math.abs(nextRetail - Number(current.retailPrice || 0)) > 0.005;
 
+  // 价格基线校验（P2-08）：只在价格确实被本次请求改动时校验，避免阻止无关更新
   if (priceChanged) {
+    if (nextCost < 0 || nextRetail < 0) return fail('成本价与零售价不能为负数', 400);
+    if (nextRetail < nextCost) return fail('零售价不能低于成本价', 400);
     await execute(
       `UPDATE "products" SET "pendingCostPrice" = $2, "pendingRetailPrice" = $3,
          "auditStatus" = 'pending', "updated" = now()
