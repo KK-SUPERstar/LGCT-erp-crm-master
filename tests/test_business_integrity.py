@@ -1222,3 +1222,211 @@ def test_product_reference_lock_concurrent_window(admin_client, pg):
     finally:
         conn3.rollback()
         conn3.close()
+
+# ---------------------------------------------------------------------------
+# 13. B-072 reservation 内核接线：幂等重放 / requiredIn / 跨租户 404 / INV-01 执行证据
+# ---------------------------------------------------------------------------
+
+
+def _create_tenant_admin(pg, label: str):
+    """按既有模式造独立租户管理员（复用 pytest 账户口令哈希），返回 (tenant, admin_id, email)。"""
+    tenant = f"tenant-{label}-{uuid.uuid4().hex[:8]}"
+    admin_id = f"admin-{label}-{uuid.uuid4().hex[:12]}"
+    email = f"{admin_id}@test.local"
+    cur = pg.cursor()
+    cur.execute(
+        """SELECT ap."password", ap."salt" FROM "adminpasswords" ap
+            JOIN "admins" a ON a."_id" = ap."user"
+            WHERE a."email" = %s AND ap."removed" = false
+            LIMIT 1""",
+        (EMAIL,),
+    )
+    pwd_hash, salt = cur.fetchone()
+    cur.execute(
+        """INSERT INTO "admins" ("_id","removed","enabled","email","name","role","tenant_id")
+           VALUES (%s,false,true,%s,%s,'owner',%s)""",
+        (admin_id, email, f"{label}管理员", tenant),
+    )
+    cur.execute(
+        """INSERT INTO "adminpasswords" ("_id","removed","user","password","salt")
+           VALUES (%s,false,%s,%s,%s)""",
+        (f"pwd-{admin_id}", admin_id, pwd_hash, salt),
+    )
+    cur.close()
+    return tenant, admin_id, email
+
+
+def _cleanup_tenant_admin(pg, admin_id: str):
+    cur = pg.cursor()
+    cur.execute('DELETE FROM "adminpasswords" WHERE "user" = %s', (admin_id,))
+    cur.execute('DELETE FROM "admins" WHERE "_id" = %s', (admin_id,))
+    cur.close()
+
+
+def test_reservation_kernel_idempotency_and_execution(admin_client, pg):
+    """B-072：预留创建接入内核事务——同键同参只执行一次、同键异参 409、INV-01 执行证据、释放幂等。"""
+    _require_env()
+    product, barcode = _make_stock(admin_client, 50, cost=10)
+    pid = product["_id"]
+    payload = {"product": pid, "quantity": 20, "type": "soft"}
+    key = f"res-kernel-{uuid.uuid4().hex[:12]}"
+
+    r1 = admin_client.post("/reservation/create", headers={"Idempotency-Key": key}, json=payload)
+    assert r1.status_code == 200, r1.text
+    rid = r1.json()["result"]["_id"]
+    tenant = _tenant_of(pg, "reservations", rid)
+
+    # 同键同参重放：单行、同 id、idempotent-replayed 头
+    r2 = admin_client.post("/reservation/create", headers={"Idempotency-Key": key}, json=payload)
+    assert r2.status_code == 200, r2.text
+    assert r2.headers.get("idempotent-replayed") == "true", str(dict(r2.headers))
+    assert r2.json()["result"]["_id"] == rid
+    assert _q1(
+        pg,
+        'SELECT COUNT(*) FROM "reservations" WHERE "tenant_id"=%s AND "product"=%s AND "removed"=false',
+        (tenant, pid),
+    )[0] == 1, "同键重放产生了第二行预留"
+
+    # 同键异参：409（request_hash 校验）
+    r3 = admin_client.post("/reservation/create", headers={"Idempotency-Key": key}, json={**payload, "quantity": 21})
+    assert r3.status_code == 409, f"同键异参应 409：{r3.status_code} {r3.text}"
+
+    # INV-01 执行证据（entity=reservation, action=create）
+    rows = _qa(
+        pg,
+        """SELECT DISTINCT "invariant_code" FROM "bi_execution_log"
+            WHERE "tenant_id"=%s AND "entity"='reservation' AND "action"='create'""",
+        (tenant,),
+    )
+    assert "INV-01" in {r[0] for r in rows}, f"预留创建未留 INV-01 执行证据：{rows}"
+
+    # 释放：首次释放 200；同租户重复释放 200 幂等（不再写第二条审计）
+    rel1 = admin_client.post(f"/reservation/release/{rid}", json={"reason": "测试释放"})
+    assert rel1.status_code == 200, rel1.text
+    audits_after_first = _q1(
+        pg, 'SELECT COUNT(*) FROM "reservationaudits" WHERE "tenant_id"=%s AND "reservation"=%s', (tenant, rid)
+    )[0]
+    rel2 = admin_client.post(f"/reservation/release/{rid}", json={"reason": "重复释放"})
+    assert rel2.status_code == 200, rel2.text
+    audits_after_second = _q1(
+        pg, 'SELECT COUNT(*) FROM "reservationaudits" WHERE "tenant_id"=%s AND "reservation"=%s', (tenant, rid)
+    )[0]
+    assert audits_after_second == audits_after_first == 1, f"释放审计重复写入：{audits_after_first}/{audits_after_second}"
+
+    # release 的 INV-01 执行证据
+    rows = _qa(
+        pg,
+        """SELECT COUNT(*) FROM "bi_execution_log"
+            WHERE "tenant_id"=%s AND "entity"='reservation' AND "action"='release'""",
+        (tenant,),
+    )
+    assert rows[0][0] >= 1, "预留释放未留 INV-01 执行证据"
+
+
+def test_reservation_cross_tenant_release_denied(admin_client, pg):
+    """B-072（EXP-CAP-014-A1 修复）：跨租户 release/cancel/convert 一律 404，不泄露他租资源存在性。"""
+    _require_env()
+    product, barcode = _make_stock(admin_client, 30, cost=10)
+    pid = product["_id"]
+    created = admin_client.post(
+        "/reservation/create", json={"product": pid, "quantity": 10, "type": "hard"}
+    )
+    assert created.status_code == 200, created.text
+    rid = created.json()["result"]["_id"]
+    tenant_a = _tenant_of(pg, "reservations", rid)
+
+    tenant, admin_id, email = _create_tenant_admin(pg, "resb")
+    try:
+        with httpx.Client(base_url=API, timeout=30.0) as b:
+            lr = b.post("/login", json={"email": email, "password": PASSWORD, "remember": False})
+            assert lr.status_code == 200, f"租户B登录失败：{lr.status_code} {lr.text}"
+            b.headers["Authorization"] = f"Bearer {lr.json()['result']['token']}"
+
+            assert b.post(f"/reservation/release/{rid}", json={"reason": "跨租户释放"}).status_code == 404, "跨租户 release 未按 404 拒绝"
+            assert b.post(f"/reservation/cancel/{rid}", json={"reason": "跨租户取消"}).status_code == 404, "跨租户 cancel 未按 404 拒绝"
+            assert b.post(f"/reservation/convert/{rid}", json={}).status_code == 404, "跨租户 convert 未按 404 拒绝"
+            assert b.post("/reservation/release/no-such-id", json={}).status_code == 404, "未知 id 应 404"
+
+        # 租户 A 的预留原样活跃，且未被 B 写出任何审计
+        row = _q1(pg, 'SELECT "removed","tenant_id" FROM "reservations" WHERE "_id"=%s', (rid,))
+        assert row and row[0] is False and row[1] == tenant_a, "跨租户释放改动了租户 A 预留"
+        assert _q1(
+            pg, 'SELECT COUNT(*) FROM "reservationaudits" WHERE "reservation"=%s', (rid,)
+        )[0] == 0, "跨租户释放写入了审计"
+    finally:
+        _cleanup_tenant_admin(pg, admin_id)
+
+
+def test_reservation_required_in_policy(admin_client, srv_client, pg):
+    """B-072（EXP-CAP-007-A1 修复）：租户 CON-01 requiredIn=[reservation] 后，无键预留创建/释放被拒并留 CON-01 违规审计。"""
+    _require_env()
+    tenant, admin_id, email = _create_tenant_admin(pg, "resreq")
+    try:
+        policy = srv_client.post(
+            "/server-admin/integrity",
+            json={
+                "action": "set_policy",
+                "tenantId": tenant,
+                "invariantCode": "CON-01",
+                "enabled": True,
+                "config": {"requiredIn": ["reservation"]},
+            },
+        )
+        assert policy.status_code == 200, policy.text
+        assert policy.json()["result"]["config"]["requiredIn"] == ["reservation"]
+
+        with httpx.Client(base_url=API, timeout=30.0) as b:
+            lr = b.post("/login", json={"email": email, "password": PASSWORD, "remember": False})
+            assert lr.status_code == 200, f"策略租户登录失败：{lr.status_code} {lr.text}"
+            b.headers["Authorization"] = f"Bearer {lr.json()['result']['token']}"
+
+            barcode = unique("BC-RESREQ")
+            seeded = b.post(
+                "/inventory/bulkCreate",
+                json={"type": "in", "items": [{"barcode": barcode, "name": unique("策略预留商品"), "quantity": 30, "costPrice": 10}]},
+            )
+            assert seeded.status_code == 200, seeded.text
+            product = _q1(
+                pg, 'SELECT "_id" FROM "products" WHERE "barcode"=%s AND "tenant_id"=%s AND "removed"=false', (barcode, tenant)
+            )
+            assert product, "批量入库未在租户作用域内创建商品"
+            pid = product[0]
+
+            payload = {"product": pid, "quantity": 5, "type": "soft"}
+
+            # 无键创建：400 + CON-01 违规审计 + 零副作用
+            missing = b.post("/reservation/create", json=payload)
+            assert missing.status_code == 400, missing.text
+            assert "Idempotency-Key" in missing.json().get("message", ""), missing.text
+            assert _q1(
+                pg, 'SELECT COUNT(*) FROM "reservations" WHERE "tenant_id"=%s AND "removed"=false', (tenant,)
+            )[0] == 0, "无键预留被拒后仍写入"
+            violation = _q1(
+                pg,
+                """SELECT COUNT(*) FROM "bi_audit_violations"
+                    WHERE "tenant_id"=%s AND "invariant_code"='CON-01'
+                      AND "entity"='reservation' AND "action"='create'""",
+                (tenant,),
+            )[0]
+            assert violation >= 1, "无键预留被拒后未留 CON-01 违规审计"
+
+            # 带键创建 + 重放
+            key = f"res-policy-{uuid.uuid4().hex[:12]}"
+            r1 = b.post("/reservation/create", headers={"Idempotency-Key": key}, json=payload)
+            assert r1.status_code == 200, r1.text
+            rid = r1.json()["result"]["_id"]
+            r2 = b.post("/reservation/create", headers={"Idempotency-Key": key}, json=payload)
+            assert r2.status_code == 200, r2.text
+            assert r2.headers.get("idempotent-replayed") == "true"
+            assert r2.json()["result"]["_id"] == rid
+
+            # 无键释放同样被 requiredIn 拒绝
+            rel_missing = b.post(f"/reservation/release/{rid}", json={"reason": "无键释放"})
+            assert rel_missing.status_code == 400, f"无键 release 应被 requiredIn 拒绝：{rel_missing.status_code} {rel_missing.text}"
+            # 带键释放成功
+            rel_ok = b.post(
+                f"/reservation/release/{rid}", headers={"Idempotency-Key": f"rel-{key}"}, json={"reason": "带键释放"}
+            )
+            assert rel_ok.status_code == 200, rel_ok.text
+    finally:
+        _cleanup_tenant_admin(pg, admin_id)

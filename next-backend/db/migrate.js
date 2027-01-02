@@ -1019,6 +1019,30 @@ const MIGRATIONS = [
        ON CONFLICT ("invariant_code","version") DO NOTHING`,
     ],
   },
+  {
+    version: '028_bi_invariant_mirror_reservation',
+    label: '预留内核接线镜像刷新（B-072；reservation 接入业务事务内核，INV-01/TEN-01/CON-01 口径更新，代码侧注册表为权威）',
+    sqls: [
+      // B-072 reservation 接线后注册表升级 3 条不变量：INV-01 1.0.0→1.0.1（+reservation 预留互斥行锁层）、
+      // TEN-01 1.0.0→1.0.1（scopeModules +reservation）、CON-01 1.0.1→1.0.2（scopeModules +reservation）。
+      // 027 历史保持原文（checksum 纪律），镜像与版本留痕在此刷新，供管理控制平面读取。
+      `INSERT INTO "bi_invariants" ("code","name","category","core","version","description","enforcement_layers","scope_modules","status","gap_reason") VALUES
+        ('INV-01','不允许超出策略规定的可用库存','inventory',true,'1.0.1','库存扣减必须使用带 stock >= qty 条件的原子 UPDATE；数据库 CHECK (stock >= 0) NOT VALID 强制新写入；预留链路（reservation）在可预留库存行锁（FOR UPDATE）内按聚合可用量校验后写入，可用不足为业务拒绝不写违规。','["db.constraint","precheck","atomic.conditional-update","commit-check","row-lock"]','["inventory","sale","salesreturn","purchasereturn","reservation"]','enforced',NULL),
+        ('TEN-01','禁止跨租户访问业务数据','tenant',true,'1.0.1','认证租户由 resolveTenant 解析并在写入/行锁/更新 SQL 中强制 tenant_id 条件；租户不一致按不存在处理。','["authenticated-context","sql.tenant-predicate","row-lock","audit"]','["sale","purchase","inventory","invoice","payment","paymentout","salesreturn","purchasereturn","product","client","supplier","quote","pricing","supplierprice","reservation"]','enforced',NULL),
+        ('CON-01','重复请求不得导致重复扣款或出库','idempotency',true,'1.0.2','统一幂等存储 idempotency_keys（023 平台层）；同租户同键同参只执行一次并重放响应','["idempotency-table","transactional-response-cache","unique-key","tenant-policy.requiredIn"]','["sale","inventory","payment","invoice","purchasereturn","salesreturn","purchase","reservation"]','partial','幂等统一走 023 平台层（不另建 bi_idempotency_keys 双表）；sale/inventory/payment/invoice/purchasereturn/salesreturn/purchase/reservation 已在内核事务级接入并支持租户 requiredIn 强制；轻量财务单据与前端自动注入幂等键在后续板块。')
+       ON CONFLICT ("code") DO UPDATE SET
+         "version" = EXCLUDED."version",
+         "description" = EXCLUDED."description",
+         "enforcement_layers" = EXCLUDED."enforcement_layers",
+         "scope_modules" = EXCLUDED."scope_modules",
+         "status" = EXCLUDED."status",
+         "gap_reason" = EXCLUDED."gap_reason"`,
+      `INSERT INTO "bi_invariant_versions" ("invariant_code","version","rules","published_by")
+       SELECT "code", "version", jsonb_build_object('core', "core", 'status', "status", 'enforcementLayers', "enforcement_layers", 'scopeModules', "scope_modules"), 'migration-028'
+         FROM "bi_invariants" WHERE "code" IN ('INV-01','TEN-01','CON-01')
+       ON CONFLICT ("invariant_code","version") DO NOTHING`,
+    ],
+  },
 ];
 
 /* ============================================================
