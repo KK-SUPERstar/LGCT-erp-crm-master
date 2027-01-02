@@ -182,7 +182,6 @@ def test_frontend_hidden_route_matching():
 _INTERFACE_SCRIPT = r"""
 const http = await import('node:http');
 const fs = await import('node:fs');
-const { pathToFileURL } = await import('node:url');
 const doc = JSON.parse(fs.readFileSync(process.env.BUNDLE_FILE, 'utf8'));
 const ACTIVE_ONLY = { ...doc, bundles: Object.fromEntries(
   Object.entries(doc.bundles).filter(([, b]) => b.tenant?.status !== 'disabled')) };
@@ -199,7 +198,8 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 process.env.LGCT_CONTROL_PLANE_URL = `http://127.0.0.1:${port}`;
 process.env.LGCT_RUNTIME_TTL_MS = '1000';
-const rt = await import(pathToFileURL(process.env.RT_FILE).href);
+// RT_FILE 已是 file:/// URI（与 NAV_FILE 同约定），直接导入；二次 pathToFileURL 会 ERR_MODULE_NOT_FOUND
+const rt = await import(process.env.RT_FILE);
 const out = {};
 const first = await rt.loadRuntimeBundles();
 out.firstSource = rt.getRuntimeSource();
@@ -213,8 +213,10 @@ const directAgain = await fetch(`http://127.0.0.1:${port}/api/v1/runtime-bundles
 });
 out.etag304 = directEtag.status === 200 && directAgain.status === 304;
 server.close();
+// 越过 TTL（1000ms）再触发第三次加载，才能走到「控制平面不可用 → 降级文件源」分支
+await new Promise((r) => setTimeout(r, 1100));
 const third = await rt.loadRuntimeBundles();
-out.fallbackAfterDown = rt.getRuntimeSource() === 'file' && third?.bundles?.['tenant-retail-001'];
+out.fallbackAfterDown = Boolean(rt.getRuntimeSource() === 'file' && third?.bundles?.['tenant-retail-001']);
 out.disabledRejected = rt.isTenantUsable('tenant-disabled-001') === false;
 out.defaultUsable = rt.isTenantUsable('default');
 console.log(JSON.stringify(out));
@@ -255,6 +257,8 @@ def test_runtime_interface_mode(tmp_path):
         **__import__("os").environ,
         "RT_FILE": BACKEND_RUNTIME.as_uri(),
         "BUNDLE_FILE": str(bundle_file),
+        # 降级断言依赖文件源存在：LGCT_RUNTIME_BUNDLE_FILE 指向同一份 bundle（移植时丢失）
+        "LGCT_RUNTIME_BUNDLE_FILE": str(bundle_file),
     }
     proc = subprocess.run(
         ["node", "--experimental-strip-types", "--input-type=module", "-e", _INTERFACE_SCRIPT],

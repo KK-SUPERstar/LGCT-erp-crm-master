@@ -23,8 +23,16 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
+/** 测试逃生阀：ERP_RATE_LIMIT_DISABLED=1 时整体停用进程内限流。
+ *  仅限本地/测试会话（自动化全量跑批会产生超过窗口配额的合法登录）；
+ *  生产环境严禁配置该变量——限流仍默认开启（挡撞库与暴力破解）。 */
+function rateLimitDisabled(): boolean {
+  return String(process.env.ERP_RATE_LIMIT_DISABLED || '').trim() === '1';
+}
+
 export function rateLimit(key: string, limit: number, windowMs: number): RateLimitResult {
   const now = Date.now();
+  if (rateLimitDisabled()) return { ok: true, retryAfterSec: 0 };
 
   if (buckets.size >= MAX_KEYS) {
     // 先清理过期桶；仍超限则整体清空（宁可放行也不 OOM）

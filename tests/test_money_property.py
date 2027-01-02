@@ -12,7 +12,7 @@ Hypothesis 属性测试：自动生成业务数据与边界条件，寻找规则
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 import pytest
 from hypothesis import given, settings, strategies as st
@@ -75,7 +75,7 @@ def test_amount_invariant(quantity, price, admin_client):
     assert resp.status_code == 200, f"合法输入被拒 {resp.status_code}：{resp.text}"
 
     sale = resp.json()["result"]
-    expected = (Decimal(str(quantity)) * Decimal(str(price))).quantize(Decimal("0.01"))
+    expected = (Decimal(str(quantity)) * Decimal(str(price))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     actual = Decimal(str(sale["totalAmount"]))
     assert abs(actual - expected) <= Decimal("0.01"), (
         f"金额不变量被破坏：qty={quantity} price={price} 期望={expected} 实际={actual}"
@@ -138,7 +138,7 @@ def test_extended_precision_no_float_tail(unit_price, quantity, admin_client):
     )
     assert resp.status_code == 200, resp.text
     total = Decimal(str(resp.json()["result"]["totalAmount"]))
-    single = (Decimal(str(quantity)) * Decimal(str(unit_price))).quantize(Decimal("0.01"))
+    single = (Decimal(str(quantity)) * Decimal(str(unit_price))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     assert abs(total - single * 2) <= Decimal("0.01"), (
         f"累加出现尾差：单笔={single} 两笔合计={total}"
     )
