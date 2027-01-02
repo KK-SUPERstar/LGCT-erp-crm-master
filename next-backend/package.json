@@ -8,7 +8,9 @@
     "build": "next build",
     "start": "node server.js",
     "db:migrate": "node db/migrate.js",
-    "db:migrate:dry": "node db/migrate.js --dry-run"
+    "db:migrate:dry": "node db/migrate.js --dry-run",
+    "openapi:gen": "node scripts/gen-openapi.mjs",
+    "openapi:check": "node scripts/gen-openapi.mjs --check"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

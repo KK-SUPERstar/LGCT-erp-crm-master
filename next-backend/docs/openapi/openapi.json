@@ -1,0 +1,4868 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "LGCT ERP/CRM Next.js Backend API（机读路由清单）",
+    "version": "5.0.0",
+    "description": "由 next-backend/scripts/gen-openapi.mjs 从真实路由扫描生成（V-06/M0 契约 C9 升级口径），禁止手写编辑；重跑 `npm run openapi:gen` 更新，`npm run openapi:check` 校验漂移。三类来源以 x-lgct-dispatch 标注：explicit-route（显式 route.ts）、catch-all-custom（业务 MAP 泛化路由）、catch-all-crud（通用 CRUD 形态，{entity} 枚举自 ENTITIES）；前端配套 catch-all（admin/setting）归档于 x-lgct-catchall-others。错误信封与权限口径见 src/lib/http 与 src/lib/auth。"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "ERP 后端根（dev 实例以显式 env 启动，端口见部署配置）"
+    }
+  ],
+  "paths": {
+    "/api/approval/decide": {
+      "post": {
+        "operationId": "approval_decide_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：approval/decide（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/approval/decide/{id}": {
+      "post": {
+        "operationId": "approval_decide_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：approval/decide/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/approval/list": {
+      "post": {
+        "operationId": "approval_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：approval/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "approval_list_get",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发只读动作：approval/list（READ_ACTIONS 口径）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/approval/list/{id}": {
+      "post": {
+        "operationId": "approval_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：approval/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/backup/config": {
+      "get": {
+        "operationId": "_api_backup_config_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "数据库备份配置：读取与保存（仅管理员 + 二次验证）。 由 scripts/gen-openapi.mjs 从 src/app/api/backup/config/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/backup/config/route.ts"
+      },
+      "put": {
+        "operationId": "_api_backup_config_put",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "数据库备份配置：读取与保存（仅管理员 + 二次验证）。 由 scripts/gen-openapi.mjs 从 src/app/api/backup/config/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/backup/config/route.ts"
+      }
+    },
+    "/api/backup/records": {
+      "get": {
+        "operationId": "_api_backup_records_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "备份记录：最近 N 次执行结果（仅管理员 + 二次验证）。 由 scripts/gen-openapi.mjs 从 src/app/api/backup/records/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/backup/records/route.ts"
+      }
+    },
+    "/api/backup/run": {
+      "post": {
+        "operationId": "_api_backup_run_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "立即执行一次备份同步（仅管理员 + 二次验证）。 备份为全量覆盖：目标库会被清空后写入源库快照，因此耗时可能较长。 由 scripts/gen-openapi.mjs 从 src/app/api/backup/run/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/backup/run/route.ts"
+      }
+    },
+    "/api/backup/test": {
+      "post": {
+        "operationId": "_api_backup_test_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "测试数据库连接：使用表单参数（密码为空时沿用已保存密码）试连源库/备份库。 由 scripts/gen-openapi.mjs 从 src/app/api/backup/test/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/backup/test/route.ts"
+      }
+    },
+    "/api/backup/verify": {
+      "post": {
+        "operationId": "_api_backup_verify_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "二次验证：校验当前登录管理员自己的账号密码，签发 10 分钟有效的备份操作令牌。 由 scripts/gen-openapi.mjs 从 src/app/api/backup/verify/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/backup/verify/route.ts"
+      }
+    },
+    "/api/business-integrity": {
+      "get": {
+        "operationId": "_api_business_integrity_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "租户侧业务完整性只读视图（B-066）。 与管理平面 /api/server-admin/integrity 的职责分界：这里是租户业务视角—— 本租户自己的总账凭证链（fin_vouchers）、违规审计（bi_audit_violations）、对账运行 （bi_reconciliation_runs）三张只读切片；注册表/策略/对账触发等治理能力只属于管理平面。 租户隔离：所有查询强制 tenant_id = 当前登录租户，跨租户数据不可见。 权限：登录且具备财务（finance）模块权限才可读本租户凭证链与违规记录（与应收台账同口径）； 违规/对账视图同门禁，避免纯仓库号等非财务角色直读全租户凭证。 由 scripts/gen-openapi.mjs 从 src/app/api/business-integrity/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/business-integrity/route.ts"
+      }
+    },
+    "/api/client": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/credit": {
+      "post": {
+        "operationId": "client_credit_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：client/credit（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/credit-exposure": {
+      "post": {
+        "operationId": "client_credit-exposure_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：client/credit-exposure（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/credit-exposure/{id}": {
+      "post": {
+        "operationId": "client_credit-exposure_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：client/credit-exposure/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/credit/{id}": {
+      "post": {
+        "operationId": "client_credit_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：client/credit/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/delete": {
+      "post": {
+        "operationId": "client_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：client/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/delete/{id}": {
+      "post": {
+        "operationId": "client_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：client/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/client/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/creditapproval/list": {
+      "post": {
+        "operationId": "creditapproval_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：creditapproval/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "creditapproval_list_get",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发只读动作：creditapproval/list（READ_ACTIONS 口径）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/creditapproval/list/{id}": {
+      "post": {
+        "operationId": "creditapproval_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：creditapproval/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/creditnote/list": {
+      "post": {
+        "operationId": "creditnote_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：creditnote/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "creditnote_list_get",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发只读动作：creditnote/list（READ_ACTIONS 口径）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/creditnote/list/{id}": {
+      "post": {
+        "operationId": "creditnote_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：creditnote/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/creditnote/void": {
+      "post": {
+        "operationId": "creditnote_void_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：creditnote/void（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/creditnote/void/{id}": {
+      "post": {
+        "operationId": "creditnote_void_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：creditnote/void/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/expense": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/expense/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/expense/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/expense/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/expense/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/expense/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/finance/analytics": {
+      "post": {
+        "operationId": "finance_analytics_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：finance/analytics（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/finance/analytics/{id}": {
+      "post": {
+        "operationId": "finance_analytics_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：finance/analytics/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/forgetpassword": {
+      "post": {
+        "operationId": "_api_forgetpassword_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/forgetpassword/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/forgetpassword/route.ts"
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "_api_health_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/health/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/health/route.ts"
+      }
+    },
+    "/api/inspection/create": {
+      "post": {
+        "operationId": "inspection_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inspection/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inspection/create/{id}": {
+      "post": {
+        "operationId": "inspection_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inspection/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inspection/judge": {
+      "post": {
+        "operationId": "inspection_judge_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inspection/judge（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inspection/judge/{id}": {
+      "post": {
+        "operationId": "inspection_judge_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inspection/judge/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inspection/list": {
+      "post": {
+        "operationId": "inspection_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inspection/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "inspection_list_get",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发只读动作：inspection/list（READ_ACTIONS 口径）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inspection/list/{id}": {
+      "post": {
+        "operationId": "inspection_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inspection/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/internal/backup-sync": {
+      "get": {
+        "operationId": "_api_internal_backup_sync_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/internal/backup-sync/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/internal/backup-sync/route.ts"
+      },
+      "post": {
+        "operationId": "_api_internal_backup_sync_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/internal/backup-sync/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/internal/backup-sync/route.ts"
+      }
+    },
+    "/api/inventory": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/atp": {
+      "post": {
+        "operationId": "inventory_atp_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/atp（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/atp/{id}": {
+      "post": {
+        "operationId": "inventory_atp_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/atp/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/availability": {
+      "post": {
+        "operationId": "inventory_availability_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/availability（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/availability/{id}": {
+      "post": {
+        "operationId": "inventory_availability_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/availability/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/balance": {
+      "post": {
+        "operationId": "inventory_balance_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/balance（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/balance/{id}": {
+      "post": {
+        "operationId": "inventory_balance_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/balance/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/batch-pick": {
+      "post": {
+        "operationId": "inventory_batch-pick_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/batch-pick（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/batch-pick/{id}": {
+      "post": {
+        "operationId": "inventory_batch-pick_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/batch-pick/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/bulkCreate": {
+      "post": {
+        "operationId": "inventory_bulkCreate_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/bulkCreate（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/bulkCreate/{id}": {
+      "post": {
+        "operationId": "inventory_bulkCreate_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/bulkCreate/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/create": {
+      "post": {
+        "operationId": "inventory_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/create/{id}": {
+      "post": {
+        "operationId": "inventory_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/fefo": {
+      "post": {
+        "operationId": "inventory_fefo_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/fefo（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/fefo/{id}": {
+      "post": {
+        "operationId": "inventory_fefo_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/fefo/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/fifo": {
+      "post": {
+        "operationId": "inventory_fifo_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：inventory/fifo（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/fifo/{id}": {
+      "post": {
+        "operationId": "inventory_fifo_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：inventory/fifo/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/inventory/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/create": {
+      "post": {
+        "operationId": "invoice_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：invoice/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/create/{id}": {
+      "post": {
+        "operationId": "invoice_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：invoice/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/update": {
+      "post": {
+        "operationId": "invoice_update_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：invoice/update（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/update/{id}": {
+      "post": {
+        "operationId": "invoice_update_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：invoice/update/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/invoice/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/login": {
+      "get": {
+        "operationId": "_api_login_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/login/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/login/route.ts"
+      },
+      "post": {
+        "operationId": "_api_login_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/login/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/login/route.ts"
+      }
+    },
+    "/api/logout": {
+      "post": {
+        "operationId": "_api_logout_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/logout/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/logout/route.ts"
+      }
+    },
+    "/api/ncl/create": {
+      "post": {
+        "operationId": "ncl_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：ncl/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/create/{id}": {
+      "post": {
+        "operationId": "ncl_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：ncl/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/list": {
+      "post": {
+        "operationId": "ncl_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：ncl/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "ncl_list_get",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发只读动作：ncl/list（READ_ACTIONS 口径）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/list/{id}": {
+      "post": {
+        "operationId": "ncl_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：ncl/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/review": {
+      "post": {
+        "operationId": "ncl_review_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：ncl/review（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/review/{id}": {
+      "post": {
+        "operationId": "ncl_review_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：ncl/review/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/stats": {
+      "post": {
+        "operationId": "ncl_stats_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：ncl/stats（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/ncl/stats/{id}": {
+      "post": {
+        "operationId": "ncl_stats_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：ncl/stats/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunity": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunity/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunity/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunity/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunity/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunity/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunitynote": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunitynote/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunitynote/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunitynote/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunitynote/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/opportunitynote/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/otherincome": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/otherincome/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/otherincome/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/otherincome/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/otherincome/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/otherincome/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/create": {
+      "post": {
+        "operationId": "payment_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：payment/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/create/{id}": {
+      "post": {
+        "operationId": "payment_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：payment/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/delete": {
+      "post": {
+        "operationId": "payment_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：payment/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/delete/{id}": {
+      "post": {
+        "operationId": "payment_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：payment/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/gateway": {
+      "post": {
+        "operationId": "payment_gateway_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：payment/gateway（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/gateway/{id}": {
+      "post": {
+        "operationId": "payment_gateway_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：payment/gateway/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/payment/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentmode": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentmode/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentmode/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentmode/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentmode/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentmode/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/create": {
+      "post": {
+        "operationId": "paymentout_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：paymentout/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/create/{id}": {
+      "post": {
+        "operationId": "paymentout_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：paymentout/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/delete": {
+      "post": {
+        "operationId": "paymentout_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：paymentout/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/delete/{id}": {
+      "post": {
+        "operationId": "paymentout_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：paymentout/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/paymentout/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricechange": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricechange/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricechange/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricechange/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricechange/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricechange/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricing/adjust": {
+      "post": {
+        "operationId": "pricing_adjust_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：pricing/adjust（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricing/adjust/{id}": {
+      "post": {
+        "operationId": "pricing_adjust_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：pricing/adjust/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricing/save": {
+      "post": {
+        "operationId": "pricing_save_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：pricing/save（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/pricing/save/{id}": {
+      "post": {
+        "operationId": "pricing_save_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：pricing/save/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/bulkCreate": {
+      "post": {
+        "operationId": "product_bulkCreate_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/bulkCreate（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/bulkCreate/{id}": {
+      "post": {
+        "operationId": "product_bulkCreate_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/bulkCreate/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/create": {
+      "post": {
+        "operationId": "product_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/create/{id}": {
+      "post": {
+        "operationId": "product_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/delete": {
+      "post": {
+        "operationId": "product_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/delete/{id}": {
+      "post": {
+        "operationId": "product_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/reorder-point": {
+      "post": {
+        "operationId": "product_reorder-point_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/reorder-point（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/reorder-point/{id}": {
+      "post": {
+        "operationId": "product_reorder-point_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/reorder-point/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/replenish": {
+      "post": {
+        "operationId": "product_replenish_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/replenish（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/replenish-convert": {
+      "post": {
+        "operationId": "product_replenish-convert_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/replenish-convert（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/replenish-convert/{id}": {
+      "post": {
+        "operationId": "product_replenish-convert_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/replenish-convert/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/replenish-net": {
+      "post": {
+        "operationId": "product_replenish-net_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/replenish-net（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/replenish-net/{id}": {
+      "post": {
+        "operationId": "product_replenish-net_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/replenish-net/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/replenish/{id}": {
+      "post": {
+        "operationId": "product_replenish_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/replenish/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/review": {
+      "post": {
+        "operationId": "product_review_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/review（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/review/{id}": {
+      "post": {
+        "operationId": "product_review_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/review/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/stockAlert": {
+      "post": {
+        "operationId": "product_stockAlert_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/stockAlert（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/stockAlert/{id}": {
+      "post": {
+        "operationId": "product_stockAlert_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/stockAlert/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/submitPrice": {
+      "post": {
+        "operationId": "product_submitPrice_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/submitPrice（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/submitPrice/{id}": {
+      "post": {
+        "operationId": "product_submitPrice_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/submitPrice/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/update": {
+      "post": {
+        "operationId": "product_update_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：product/update（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/update/{id}": {
+      "post": {
+        "operationId": "product_update_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：product/update/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/product/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/public/site-branding": {
+      "get": {
+        "operationId": "_api_public_site_branding_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/public/site-branding/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/public/site-branding/route.ts"
+      }
+    },
+    "/api/purchase": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/analytics": {
+      "post": {
+        "operationId": "purchase_analytics_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/analytics（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/analytics/{id}": {
+      "post": {
+        "operationId": "purchase_analytics_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/analytics/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/audit": {
+      "post": {
+        "operationId": "purchase_audit_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/audit（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/audit/{id}": {
+      "post": {
+        "operationId": "purchase_audit_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/audit/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/create": {
+      "post": {
+        "operationId": "purchase_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/create/{id}": {
+      "post": {
+        "operationId": "purchase_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/delete": {
+      "post": {
+        "operationId": "purchase_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/delete/{id}": {
+      "post": {
+        "operationId": "purchase_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/detail": {
+      "post": {
+        "operationId": "purchase_detail_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/detail（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/detail/{id}": {
+      "post": {
+        "operationId": "purchase_detail_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/detail/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/ledger": {
+      "post": {
+        "operationId": "purchase_ledger_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/ledger（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/ledger/{id}": {
+      "post": {
+        "operationId": "purchase_ledger_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/ledger/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/payables": {
+      "post": {
+        "operationId": "purchase_payables_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/payables（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/payables/{id}": {
+      "post": {
+        "operationId": "purchase_payables_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/payables/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/place": {
+      "post": {
+        "operationId": "purchase_place_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/place（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/place/{id}": {
+      "post": {
+        "operationId": "purchase_place_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/place/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/receive": {
+      "post": {
+        "operationId": "purchase_receive_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/receive（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/receive/{id}": {
+      "post": {
+        "operationId": "purchase_receive_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/receive/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/replenish": {
+      "post": {
+        "operationId": "purchase_replenish_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchase/replenish（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/replenish/{id}": {
+      "post": {
+        "operationId": "purchase_replenish_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchase/replenish/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchase/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/create": {
+      "post": {
+        "operationId": "purchasereturn_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchasereturn/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/create/{id}": {
+      "post": {
+        "operationId": "purchasereturn_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchasereturn/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/delete": {
+      "post": {
+        "operationId": "purchasereturn_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchasereturn/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/delete/{id}": {
+      "post": {
+        "operationId": "purchasereturn_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchasereturn/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/eligible": {
+      "post": {
+        "operationId": "purchasereturn_eligible_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchasereturn/eligible（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/eligible/{id}": {
+      "post": {
+        "operationId": "purchasereturn_eligible_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchasereturn/eligible/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/list": {
+      "post": {
+        "operationId": "purchasereturn_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：purchasereturn/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/list/{id}": {
+      "post": {
+        "operationId": "purchasereturn_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：purchasereturn/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/purchasereturn/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/convert": {
+      "post": {
+        "operationId": "quote_convert_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：quote/convert（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/convert/{id}": {
+      "post": {
+        "operationId": "quote_convert_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：quote/convert/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/create": {
+      "post": {
+        "operationId": "quote_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：quote/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/create/{id}": {
+      "post": {
+        "operationId": "quote_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：quote/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/review": {
+      "post": {
+        "operationId": "quote_review_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：quote/review（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/review/{id}": {
+      "post": {
+        "operationId": "quote_review_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：quote/review/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/quote/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/audits": {
+      "post": {
+        "operationId": "reservation_audits_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/audits（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/audits/{id}": {
+      "post": {
+        "operationId": "reservation_audits_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/audits/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/cancel": {
+      "post": {
+        "operationId": "reservation_cancel_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/cancel（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/cancel/{id}": {
+      "post": {
+        "operationId": "reservation_cancel_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/cancel/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/convert": {
+      "post": {
+        "operationId": "reservation_convert_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/convert（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/convert/{id}": {
+      "post": {
+        "operationId": "reservation_convert_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/convert/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/create": {
+      "post": {
+        "operationId": "reservation_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/create/{id}": {
+      "post": {
+        "operationId": "reservation_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/expire": {
+      "post": {
+        "operationId": "reservation_expire_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/expire（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/expire/{id}": {
+      "post": {
+        "operationId": "reservation_expire_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/expire/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/list": {
+      "post": {
+        "operationId": "reservation_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/list/{id}": {
+      "post": {
+        "operationId": "reservation_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/release": {
+      "post": {
+        "operationId": "reservation_release_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：reservation/release（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/release/{id}": {
+      "post": {
+        "operationId": "reservation_release_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：reservation/release/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/reservation/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/resetpassword": {
+      "post": {
+        "operationId": "_api_resetpassword_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/resetpassword/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/resetpassword/route.ts"
+      }
+    },
+    "/api/sale": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/allocate": {
+      "post": {
+        "operationId": "sale_allocate_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/allocate（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/allocate/{id}": {
+      "post": {
+        "operationId": "sale_allocate_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/allocate/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/allocations": {
+      "post": {
+        "operationId": "sale_allocations_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/allocations（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/allocations/{id}": {
+      "post": {
+        "operationId": "sale_allocations_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/allocations/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/analytics": {
+      "post": {
+        "operationId": "sale_analytics_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/analytics（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/analytics/{id}": {
+      "post": {
+        "operationId": "sale_analytics_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/analytics/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/auditDetail": {
+      "post": {
+        "operationId": "sale_auditDetail_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/auditDetail（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/auditDetail/{id}": {
+      "post": {
+        "operationId": "sale_auditDetail_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/auditDetail/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/cancel": {
+      "post": {
+        "operationId": "sale_cancel_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/cancel（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/cancel/{id}": {
+      "post": {
+        "operationId": "sale_cancel_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/cancel/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/confirm": {
+      "post": {
+        "operationId": "sale_confirm_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/confirm（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/confirm/{id}": {
+      "post": {
+        "operationId": "sale_confirm_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/confirm/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/create": {
+      "post": {
+        "operationId": "sale_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/create/{id}": {
+      "post": {
+        "operationId": "sale_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/delete": {
+      "post": {
+        "operationId": "sale_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/delete/{id}": {
+      "post": {
+        "operationId": "sale_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/delivery": {
+      "post": {
+        "operationId": "sale_delivery_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/delivery（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/delivery/{id}": {
+      "post": {
+        "operationId": "sale_delivery_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/delivery/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/deliveryDetail": {
+      "post": {
+        "operationId": "sale_deliveryDetail_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/deliveryDetail（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/deliveryDetail/{id}": {
+      "post": {
+        "operationId": "sale_deliveryDetail_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/deliveryDetail/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/deliveryList": {
+      "post": {
+        "operationId": "sale_deliveryList_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/deliveryList（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/deliveryList/{id}": {
+      "post": {
+        "operationId": "sale_deliveryList_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/deliveryList/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/priceAudit": {
+      "post": {
+        "operationId": "sale_priceAudit_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/priceAudit（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/priceAudit/{id}": {
+      "post": {
+        "operationId": "sale_priceAudit_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/priceAudit/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/receivable": {
+      "post": {
+        "operationId": "sale_receivable_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/receivable（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/receivable/{id}": {
+      "post": {
+        "operationId": "sale_receivable_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/receivable/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/receivables": {
+      "post": {
+        "operationId": "sale_receivables_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/receivables（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/receivables/{id}": {
+      "post": {
+        "operationId": "sale_receivables_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/receivables/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/settlements": {
+      "post": {
+        "operationId": "sale_settlements_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：sale/settlements（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/settlements/{id}": {
+      "post": {
+        "operationId": "sale_settlements_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：sale/settlements/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/sale/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/create": {
+      "post": {
+        "operationId": "salesreturn_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：salesreturn/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/create/{id}": {
+      "post": {
+        "operationId": "salesreturn_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：salesreturn/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/delete": {
+      "post": {
+        "operationId": "salesreturn_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：salesreturn/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/delete/{id}": {
+      "post": {
+        "operationId": "salesreturn_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：salesreturn/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/finance": {
+      "post": {
+        "operationId": "salesreturn_finance_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：salesreturn/finance（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/finance/{id}": {
+      "post": {
+        "operationId": "salesreturn_finance_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：salesreturn/finance/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/salesreturn/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/server-admin/config": {
+      "get": {
+        "operationId": "_api_server_admin_config_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/config/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/config/route.ts"
+      },
+      "post": {
+        "operationId": "_api_server_admin_config_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/config/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/config/route.ts"
+      }
+    },
+    "/api/server-admin/env-login": {
+      "post": {
+        "operationId": "_api_server_admin_env_login_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/env-login/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/env-login/route.ts"
+      }
+    },
+    "/api/server-admin/integrity": {
+      "get": {
+        "operationId": "_api_server_admin_integrity_get",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "业务完整性内核管理接入（B-063）。 管理平面只能：读取注册表/覆盖率/版本、配置租户策略（core 不可关闭，DB 触发器兜底）、 触发周期对账、查看违规审计与迁移脏数据问题；不能关闭 core 不变量，不能直接写 ERP 业务表。 认证：server-admin 会话（requireServerAdmin），或控制平面服务令牌 X-Control-Plane-Token （环境变量 ERP_INTEGRITY_CONTROL_PLANE_TOKEN，≥32 位，恒时比较；仅限本完整性路由， 其他 server-admin 运维接口一律不认该令牌——最小权限）。 由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/integrity/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/integrity/route.ts"
+      },
+      "post": {
+        "operationId": "_api_server_admin_integrity_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "业务完整性内核管理接入（B-063）。 管理平面只能：读取注册表/覆盖率/版本、配置租户策略（core 不可关闭，DB 触发器兜底）、 触发周期对账、查看违规审计与迁移脏数据问题；不能关闭 core 不变量，不能直接写 ERP 业务表。 认证：server-admin 会话（requireServerAdmin），或控制平面服务令牌 X-Control-Plane-Token （环境变量 ERP_INTEGRITY_CONTROL_PLANE_TOKEN，≥32 位，恒时比较；仅限本完整性路由， 其他 server-admin 运维接口一律不认该令牌——最小权限）。 由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/integrity/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/integrity/route.ts"
+      }
+    },
+    "/api/server-admin/login": {
+      "post": {
+        "operationId": "_api_server_admin_login_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/login/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/login/route.ts"
+      }
+    },
+    "/api/server-admin/reset": {
+      "post": {
+        "operationId": "_api_server_admin_reset_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/reset/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/reset/route.ts"
+      }
+    },
+    "/api/server-admin/test": {
+      "post": {
+        "operationId": "_api_server_admin_test_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "由 scripts/gen-openapi.mjs 从 src/app/api/server-admin/test/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/server-admin/test/route.ts"
+      }
+    },
+    "/api/storage/presign": {
+      "post": {
+        "operationId": "_api_storage_presign_post",
+        "x-lgct-dispatch": "explicit-route",
+        "description": "为登录用户签发 TOS 对象上传/下载 URL。 客户端使用返回的 URL 直连 TOS，不经由本服务代理文件流量。 由 scripts/gen-openapi.mjs 从 src/app/api/storage/presign/route.ts 扫描生成",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        },
+        "x-lgct-source": "src/app/api/storage/presign/route.ts"
+      }
+    },
+    "/api/supplier": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/delete": {
+      "post": {
+        "operationId": "supplier_delete_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：supplier/delete（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/delete/{id}": {
+      "post": {
+        "operationId": "supplier_delete_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：supplier/delete/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplier/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierinvoice/create": {
+      "post": {
+        "operationId": "supplierinvoice_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：supplierinvoice/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierinvoice/create/{id}": {
+      "post": {
+        "operationId": "supplierinvoice_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：supplierinvoice/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierinvoice/list": {
+      "post": {
+        "operationId": "supplierinvoice_list_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：supplierinvoice/list（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "get": {
+        "operationId": "supplierinvoice_list_get",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发只读动作：supplierinvoice/list（READ_ACTIONS 口径）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierinvoice/list/{id}": {
+      "post": {
+        "operationId": "supplierinvoice_list_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：supplierinvoice/list/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierinvoice/match": {
+      "post": {
+        "operationId": "supplierinvoice_match_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：supplierinvoice/match（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierinvoice/match/{id}": {
+      "post": {
+        "operationId": "supplierinvoice_match_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：supplierinvoice/match/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/create": {
+      "post": {
+        "operationId": "supplierprice_create_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：supplierprice/create（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/create/{id}": {
+      "post": {
+        "operationId": "supplierprice_create_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：supplierprice/create/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/review": {
+      "post": {
+        "operationId": "supplierprice_review_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发：supplierprice/review（src/lib/business/index.ts）。写操作需实体模块权限，审核类动作另需动作权限；路由对自定义 action 同样接受 GET（读权限口径），此处仅登记契约常用面。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/review/{id}": {
+      "post": {
+        "operationId": "supplierprice_review_id_post",
+        "x-lgct-dispatch": "catch-all-custom",
+        "description": "MAP 分发三段形：supplierprice/review/{id}（如 purchase/audit/{id}）。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/supplierprice/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/taxes": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/taxes/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/taxes/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/taxes/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/taxes/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/taxes/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/warehouse": {
+      "get": {
+        "operationId": "crud_list/create_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "post": {
+        "operationId": "crud_list/create_post",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list/create（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/warehouse/filter": {
+      "get": {
+        "operationId": "crud_filter_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：filter（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/warehouse/list": {
+      "get": {
+        "operationId": "crud_list-named_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：list-named（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/warehouse/search": {
+      "get": {
+        "operationId": "crud_search_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：search（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/warehouse/summary": {
+      "get": {
+        "operationId": "crud_summary_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：summary（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    },
+    "/api/warehouse/{id}": {
+      "get": {
+        "operationId": "crud_read/update/delete_get",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "crud_read/update/delete_patch",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "crud_read/update/delete_delete",
+        "x-lgct-dispatch": "catch-all-crud",
+        "description": "通用 CRUD 分发：read/update/delete（catch-all [entity]/[action] 路由）。权限按实体模块校验。",
+        "responses": {
+          "default": {
+            "description": "ERP 统一信封 {success, result, message} 或错误信封"
+          }
+        }
+      }
+    }
+  },
+  "x-lgct-route-stats": {
+    "explicitRoutes": 20,
+    "customEntities": 22,
+    "customActions": 92,
+    "crudEntities": 22
+  },
+  "x-lgct-catchall-others": [
+    {
+      "path": "/api/admin/**",
+      "methods": [
+        "DELETE",
+        "GET",
+        "PATCH",
+        "POST"
+      ],
+      "file": "src/app/api/admin/[...path]/route.ts",
+      "doc": "员工账号管理 + 个人资料（原生 pg）。 路径：/api/admin/staff/*, /api/admin/read/:id, /api/admin/profile/*"
+    },
+    {
+      "path": "/api/setting/**",
+      "methods": [
+        "GET",
+        "PATCH",
+        "POST"
+      ],
+      "file": "src/app/api/setting/[...path]/route.ts",
+      "doc": "设置管理（原生 pg）。 路径：/api/setting/create|read|update|search|list|listAll|filter|readBySettingKey|listBySettingKey|updateBySettingKey|updateManySetting|upload"
+    }
+  ]
+}
