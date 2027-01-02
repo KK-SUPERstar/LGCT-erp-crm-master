@@ -30,6 +30,8 @@ function rateLimitDisabled(): boolean {
   return String(process.env.ERP_RATE_LIMIT_DISABLED || '').trim() === '1';
 }
 
+if (rateLimitDisabled()) console.warn('[rateLimit] ERP_RATE_LIMIT_DISABLED=1：进程内限流已整体停用（测试逃生阀，仅限本地/测试会话，生产严禁配置）');
+
 export function rateLimit(key: string, limit: number, windowMs: number): RateLimitResult {
   const now = Date.now();
   if (rateLimitDisabled()) return { ok: true, retryAfterSec: 0 };
