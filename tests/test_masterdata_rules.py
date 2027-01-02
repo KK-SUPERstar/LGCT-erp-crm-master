@@ -66,5 +66,6 @@ def test_product_review_requires_approve_permission(admin_client):
     """MD-05：商品审核需 approve 动作权限（后端 ACTION_GUARDS 强制）"""
     # owner 拥有全部动作权限，这里只校验端点存在且可执行（权限矩阵在 RBAC 用例覆盖）
     product = create_product(admin_client, unique("商品"), unique("BC"))
-    resp = admin_client.post("/product/review", json={"status": "approved", "id": product["_id"]})
+    # 审核端点契约：id 在 URL（/product/review/{id}），body 只带状态（对齐现行 catch-all 路由）
+    resp = admin_client.post(f"/product/review/{product['_id']}", json={"status": "approved"})
     assert resp.status_code in (200, 400), resp.text

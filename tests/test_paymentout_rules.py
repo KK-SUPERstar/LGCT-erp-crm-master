@@ -18,7 +18,8 @@ def _received_purchase(admin_client) -> dict:
     """建采购单 → 审核 → 收货，返回采购单"""
     supplier = admin_client.post("/supplier/create", json={"name": unique("供应商")}).json()["result"]
     product = admin_client.post(
-        "/product/create", json={"name": unique("商品"), "barcode": unique("BC"), "costPrice": 10}
+        "/product/create",
+        json={"name": unique("商品"), "barcode": unique("BC"), "costPrice": 10, "retailPrice": 12},
     ).json()["result"]
 
     purchase = admin_client.post(

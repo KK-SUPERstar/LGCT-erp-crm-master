@@ -56,7 +56,7 @@ def test_sale_total_amount_matches_items(admin_client):
 
     items = [
         {"barcode": barcode, "quantity": 3, "price": 12.5},
-        {"barcode": barcode, "quantity": 2, "price": 0.1},
+        {"barcode": barcode, "quantity": 2, "price": 10.01},
     ]
     status, body = _create_sale(admin_client, unique("客户"), items)
     assert status == 200, f"建单失败 {status}：{body}"

@@ -29,8 +29,11 @@ QUANTITIES = st.floats(
     min_value=0.0001, max_value=999.0, allow_nan=False, allow_infinity=False
 ).map(lambda v: round(v, 4))
 
-# 合法单价：两位小数、非负
-PRICES = st.floats(min_value=0.0, max_value=99999.99, allow_nan=False, allow_infinity=False).map(
+# 合法单价：两位小数，且 ≥ 成本底线（sale 守卫 a4123c6：成交价低于成本价 400；
+# 这些用例的商品统一 costPrice=COST_FLOOR，故生成器下界取 COST_FLOOR，保证 400 只会
+# 归因于被测的非法维度而非价格守卫）
+COST_FLOOR = 1.0
+PRICES = st.floats(min_value=COST_FLOOR, max_value=99999.99, allow_nan=False, allow_infinity=False).map(
     lambda v: round(v, 2)
 )
 
@@ -88,7 +91,8 @@ def test_amount_invariant(quantity, price, admin_client):
 def test_bad_quantity_rejected(quantity, price, admin_client):
     """不变量 2：非法数量必须被拒绝，且不得落库"""
     barcode = unique("BC")
-    create_product(admin_client, unique("商品"), barcode)
+    # 商品成本钉到 COST_FLOOR：价格（≥COST_FLOOR）必过成本守卫，400 归因于数量
+    create_product(admin_client, unique("商品"), barcode, costPrice=COST_FLOOR)
     resp = _new_sale(admin_client, [{"barcode": barcode, "quantity": quantity, "price": price}])
     assert resp.status_code == 400, (
         f"非法数量 {quantity} 未被拒绝：{resp.status_code} {resp.text}"

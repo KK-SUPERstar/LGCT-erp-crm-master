@@ -17,7 +17,8 @@ pytestmark = [pytest.mark.core]
 def _new_purchase(admin_client, qty: float = 10, cost: float = 10) -> dict:
     supplier = admin_client.post("/supplier/create", json={"name": unique("供应商")}).json()["result"]
     product = admin_client.post(
-        "/product/create", json={"name": unique("商品"), "barcode": unique("BC"), "costPrice": cost}
+        "/product/create",
+        json={"name": unique("商品"), "barcode": unique("BC"), "costPrice": cost, "retailPrice": cost + 1},
     ).json()["result"]
     resp = admin_client.post(
         "/purchase/create",
